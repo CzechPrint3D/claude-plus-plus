@@ -154,6 +154,7 @@ The hook in `tools/hooks` keeps secrets and personal data out of commits.
 | `Sources/App/MenuContent.swift`, `ManageView.swift`, `Flows.swift` | menu, profile window, dialogs |
 
 Bug reports and tests on other setups are welcome in the [issues](https://github.com/CzechPrint3D/claude-plus-plus/issues).
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
