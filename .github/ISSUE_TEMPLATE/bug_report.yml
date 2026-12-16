@@ -1,0 +1,33 @@
+name: Something does not work
+description: Report a problem with Claude++
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Issues are public. Please leave out e-mail addresses, account names and file paths with your user name.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: diagnose
+    attributes:
+      label: Output of `/Applications/Claude++.app/Contents/MacOS/ClaudePlusPlus --diagnose`
+      description: It lists the data folders of running Claude instances. Replace your user name if it is private.
+      render: text
+  - type: input
+    id: system
+    attributes:
+      label: macOS version and Mac
+      placeholder: macOS 15.6, Intel
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Claude++ and Claude Desktop versions
+      placeholder: Claude++ 1.2.0, Claude 19.9903.1
+    validations:
+      required: true
