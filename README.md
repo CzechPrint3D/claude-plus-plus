@@ -77,7 +77,7 @@ The app's executable also takes commands, for you or an AI agent (`/Applications
 |---|---|
 | `--list [--json]` | profiles, running state, account domain, settings |
 | `--add-profile NAME [--color C] [--shared-code-settings]` | new profile (with its own Claude Code settings unless told otherwise) |
-| `--rename PROFILE NEW_NAME`, `--set-color PROFILE C` | rename, recolor (`#RRGGBB` or orange, blue, green, purple, pink, yellow, teal, red, brown, gray) |
+| `--rename PROFILE NEW_NAME`, `--set-color PROFILE C` | rename, recolor (`#RRGGBB` or orange, claude, blue, green, purple, pink, yellow, teal, red, brown, gray) |
 | `--remove-profile PROFILE` | remove it from Claude++, keeping its data |
 | `--open PROFILE` | bring to front or start, for example to sign in |
 | `--account-color LABEL C DOMAIN[,DOMAIN]`, `--remove-account-color LABEL` | color by e-mail domain |
@@ -177,8 +177,8 @@ Found a security problem? See [SECURITY.md](SECURITY.md).
 
 | Problem | Solution |
 |---|---|
-| A profile shows the wrong account, or one account appears twice | Usually a profile quit for a Claude update and another one is in front. Use **Aktualizovat Clauda** in the menu instead of "Relaunch to update". |
-| "Some Claude instance cannot be recognized, nothing is started" | A Claude process is just quitting. Try again in a few seconds. |
+| A profile shows the wrong account, or one account appears twice | Usually a profile quit for a Claude update and another one is in front. Use **Update Claude** in the menu instead of "Relaunch to update". |
+| "A running Claude instance can't be identified, so to be safe, profile … won't be opened" | A Claude process is just starting or quitting. Try again in a few seconds. |
 | The chat is "not available" after clicking a notification | The click reached another profile, see *Notifications* above. |
 | A profile does not start after an update | Open it from the menu. Please report it in the [issues](https://github.com/CzechPrint3D/claude-plus-plus/issues). |
 | A profile does not quit during "Update Claude" | Claude accepted the quit but keeps running (often waiting for its Cowork virtual machine). Answer it if it asks something, otherwise click **Force Quit** next to the profile. |
@@ -209,11 +209,16 @@ The hook in `tools/hooks` keeps secrets and personal data out of commits.
 | `Sources/App/App.swift` | entry point, menu bar (SwiftUI `MenuBarExtra`), settings window, `claudeplusplus://` URL |
 | `Sources/App/ClaudeControl.swift` | finding instances (process arguments via `sysctl KERN_PROCARGS2`, folder identity), activating, launching |
 | `Sources/App/ProfileStore.swift` | profiles, configuration, instance state, account colors, sign-in flow |
-| `Sources/App/UpdateFlow.swift` | waiting Claude updates (ShipIt) and "Update Claude" |
+| `Sources/App/UpdateFlow.swift`, `UpdateProgress.swift` | waiting Claude updates (ShipIt), "Update Claude" and its progress window |
+| `Sources/App/ClaudeChangelog.swift` | what's new in Claude, from the changelog on claude.com |
+| `Sources/App/NotificationClicks.swift` | notification clicks that reached the wrong profile |
+| `Sources/App/SelfUpdate.swift` | new versions of Claude++ from GitHub: check, verify, install |
+| `Sources/App/CLI.swift`, `AppSettings.swift` | commands; language and appearance |
 | `Sources/App/Model.swift` | data model, configuration checks, paths, palette |
 | `Sources/App/AccountDetector.swift` | account domain from `.claude.json` or Claude's IndexedDB (read-only) |
 | `Sources/App/Icons.swift` | icons for the app, the profiles and the menu bar |
 | `Sources/App/MenuContent.swift`, `ManageView.swift`, `Flows.swift` | menu, profile window, dialogs |
+| `Sources/App/UpdatePreview.swift` | pictures of the update windows and the menu for checking the look |
 
 Bug reports and tests on other setups are welcome in the [issues](https://github.com/CzechPrint3D/claude-plus-plus/issues).
 See [CONTRIBUTING.md](CONTRIBUTING.md).

@@ -4,7 +4,7 @@
 
 - **Update progress window.** "Update Claude" shows each step (quitting the profiles, installing, starting them again), each profile's
   state, the time and what Claude++ is waiting for. It can be cancelled while the profiles quit. A profile that accepts the quit but keeps
-  running for 30 s (seen with Claude's Cowork virtual machine) gets a **Force quit** button, confirmed in the window.
+  running for 30 s (seen with Claude's Cowork virtual machine) gets a **Force Quit** button, confirmed in the window.
 - **What's new in Claude.** After an update, the Claude Desktop entries of the official changelog since your previous update, also after
   an update Claude did by itself.
 - No needless 30 s wait for the default profile when the Claude installer does not start it.
@@ -39,7 +39,7 @@
 Claude installs an update only after all its instances have quit, but "Relaunch to update" and the automatic overnight update quit only
 one. It then looked as if a profile had switched to another account, or as if one account was open twice.
 
-- **Update Claude** (Aktualizovat Clauda) in the menu when an update is waiting: quits all profiles like ⌘Q, brings Claude's confirmation
+- **Update Claude** in the menu when an update is waiting: quits all profiles like ⌘Q, brings Claude's confirmation
   window to front if it asks, waits for the install and starts again the profiles that were running. The profile that was in front comes
   back to front. If Claude deleted the downloaded update in the meantime, Claude++ waits for the new download and offers to finish.
 - After an automatic overnight update, the profiles that were quit for it start again.
