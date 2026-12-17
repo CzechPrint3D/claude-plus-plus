@@ -337,7 +337,7 @@ private struct MenuMock: View {
                      dimmed: Bool = false) -> some View {
         HStack(spacing: 6) {
             Text(verbatim: check ? "✓" : " ").frame(width: 12)
-            if let icon { Image(nsImage: IconCache.profile(icon, points: 16)) }
+            if let icon { Image(nsImage: IconCache.profile(icon, name: t, points: 16)) }
             Text(t)
             Spacer()
             if let key { Text(key).foregroundStyle(.secondary) }

@@ -1,7 +1,10 @@
 # Changelog
 
-## 1.3.3 (2026-12-17)
+## 1.4.0 (2026-12-17)
 
+- **Own icons.** The Claude++ icon, the menu bar icon and the profile icons are now Claude++'s own artwork instead of a recolored
+  Claude logo: three stacked profile cards for the app, two cards and "++" in the menu bar, and for each profile a rounded square in
+  its color with the first letter of its name, so profiles are easy to tell apart. Building no longer needs Claude installed for the icon.
 - The notification-click watcher (`log stream`) no longer outlives Claude++ when it is ended by a signal (`install.sh`, `build.sh`,
   `kill`) or crashes: Claude++ stops it on SIGTERM, SIGINT and SIGHUP, and it runs under a small shell that ends it within two seconds
   of Claude++ being gone. `install.sh` and `build.sh` also stop the watcher of the older version they replace.

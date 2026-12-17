@@ -1,9 +1,10 @@
 import AppKit
 
-/// Icon drawing: colored dots for the menu, the menu bar icon and app icons (.icns).
+/// Icon drawing: colored dots for the menu, the menu bar icon, profile icons and the app icon (.icns).
 ///
-/// Launcher icons are Claude's icon recolored to the profile color (no letters or badges).
-/// The Claude++ icon is a stack of three differently colored Claude icons – a symbol of multiple profiles.
+/// All of it is Claude++'s own artwork drawn here; nothing is taken from Claude's logo or app (Anthropic's trademark
+/// guidelines don't allow altered versions of their logo). A profile icon is a rounded square in the profile color with
+/// the first letter of its name. The Claude++ icon is three stacked profile cards, the front one with a person and "++".
 enum Icons {
     // MARK: - Menu
 
@@ -27,13 +28,7 @@ enum Icons {
 
     // MARK: - Menu bar
 
-    /// Claude's glyph from its bundle (read-only; TrayIconTemplate is a black template with transparency).
-    private static let claudeGlyph: NSImage? = {
-        guard let url = ClaudeControl.appURL, let bundle = Bundle(url: url) else { return nil }
-        return bundle.image(forResource: "TrayIconTemplate")
-    }()
-
-    /// Two "++" crosses drawn with rounded strokes (the same style as the rays of Claude's glyph).
+    /// Two "++" crosses drawn with rounded strokes.
     static func strokePlusSigns(in ctx: CGContext, firstCenter c: CGPoint, size p: CGFloat, gap: CGFloat,
                                 width w: CGFloat, color: CGColor) {
         ctx.saveGState()
@@ -52,28 +47,26 @@ enum Icons {
         ctx.restoreGState()
     }
 
-    /// The "Claude++" menu bar icon: Claude's glyph followed by "++" as a superscript.
-    /// When a profile's window is in front, it has the profile's color; otherwise it's a template
-    /// in the menu bar color like other icons.
+    /// The menu bar icon: two stacked profile cards and "++". When a profile's window is in front, it has the profile's
+    /// color; otherwise it's a template in the menu bar color like other icons.
     static func menuBar(color: NSColor?) -> NSImage {
-        let glyphSide: CGFloat = 15.5, plus: CGFloat = 5.0, gapGlyph: CGFloat = 0.6, gapPlus: CGFloat = 1.0
-        let size = NSSize(width: ceil(glyphSide + gapGlyph + plus * 2 + gapPlus) + 0.5, height: 18)
-        let img = NSImage(size: size, flipped: false) { rect in
+        let size = NSSize(width: 30, height: 18)
+        let img = NSImage(size: size, flipped: false) { _ in
             guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
-            let glyphRect = NSRect(x: 0, y: (size.height - glyphSide) / 2, width: glyphSide, height: glyphSide)
-            if let glyph = claudeGlyph {
-                glyph.draw(in: glyphRect, from: .zero, operation: .sourceOver, fraction: 1)
-            } else {
-                NSColor.black.setFill()
-                NSBezierPath(ovalIn: glyphRect.insetBy(dx: 2, dy: 2)).fill()
-            }
-            strokePlusSigns(in: ctx,
-                            firstCenter: CGPoint(x: glyphRect.maxX + gapGlyph + plus / 2, y: glyphRect.midY + 3.9),
-                            size: plus, gap: gapPlus, width: 1.3, color: NSColor.black.cgColor)
-            if let color {
-                color.setFill()
-                rect.fill(using: .sourceAtop)
-            }
+            let ink = (color ?? .black).usingColorSpace(.sRGB)?.cgColor ?? NSColor.black.cgColor
+            let back = CGRect(x: 6.0, y: 5.2, width: 9.8, height: 9.8)
+            let front = CGRect(x: 1.8, y: 1.6, width: 10.6, height: 10.6)
+            ctx.setFillColor(ink.copy(alpha: 0.45) ?? ink)
+            ctx.addPath(CGPath(roundedRect: back, cornerWidth: 2.8, cornerHeight: 2.8, transform: nil))
+            ctx.fillPath()
+            ctx.setBlendMode(.clear)                              // a gap around the front card
+            ctx.addPath(CGPath(roundedRect: front.insetBy(dx: -1.3, dy: -1.3), cornerWidth: 3.6, cornerHeight: 3.6, transform: nil))
+            ctx.fillPath()
+            ctx.setBlendMode(.normal)
+            ctx.setFillColor(ink)
+            ctx.addPath(CGPath(roundedRect: front, cornerWidth: 3.0, cornerHeight: 3.0, transform: nil))
+            ctx.fillPath()
+            strokePlusSigns(in: ctx, firstCenter: CGPoint(x: 19.8, y: 12.6), size: 5, gap: 1, width: 1.3, color: ink)
             return true
         }
         img.isTemplate = (color == nil)
@@ -81,26 +74,7 @@ enum Icons {
         return img
     }
 
-    // MARK: - Claude icon
-
-    /// Claude's icon: the .icns file from its bundle (reliable even from the command line),
-    /// otherwise the icon Finder shows.
-    static func claudeIcon() -> NSImage {
-        if let url = ClaudeControl.appURL,
-           let info = NSDictionary(contentsOf: url.appendingPathComponent("Contents/Info.plist")) as? [String: Any],
-           var file = info["CFBundleIconFile"] as? String {
-            if !file.hasSuffix(".icns") { file += ".icns" }
-            if let img = NSImage(contentsOf: url.appendingPathComponent("Contents/Resources/\(file)")),
-               !img.representations.isEmpty {
-                return img
-            }
-        }
-        if let url = ClaudeControl.appURL { return NSWorkspace.shared.icon(forFile: url.path) }
-        return NSImage(named: NSImage.applicationIconName) ?? NSImage()
-    }
-
-    /// Claude's icon, loaded once.
-    private static let baseIcon = claudeIcon()
+    // MARK: - Profile and app icons
 
     private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
 
@@ -109,143 +83,93 @@ enum Icons {
                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
     }
 
-    /// Claude's icon recolored to `color`: the orange background gets the new color (with its shading
-    /// preserved); the white glyph and the shadow stay. `nil` = original colors.
-    static func claudeIcon(pixels px: Int, color: NSColor?) -> CGImage? {
+    /// A rounded square with macOS-like proportions.
+    private static func card(_ r: CGRect) -> CGPath {
+        CGPath(roundedRect: r, cornerWidth: r.width * 0.225, cornerHeight: r.height * 0.225, transform: nil)
+    }
+
+    private static func mix(_ c: CGColor, toward target: CGFloat, by f: CGFloat) -> CGColor {
+        let rgb = NSColor(cgColor: c)?.usingColorSpace(.sRGB)
+        let r: CGFloat = rgb?.redComponent ?? 0.5, g: CGFloat = rgb?.greenComponent ?? 0.5, b: CGFloat = rgb?.blueComponent ?? 0.5
+        let nr: CGFloat = r + (target - r) * f, ng: CGFloat = g + (target - g) * f, nb: CGFloat = b + (target - b) * f
+        return CGColor(srgbRed: nr, green: ng, blue: nb, alpha: 1)
+    }
+
+    /// A card filled with a soft top-to-bottom gradient of the color.
+    private static func fillCard(_ ctx: CGContext, _ r: CGRect, _ color: CGColor) {
+        ctx.saveGState()
+        ctx.addPath(card(r))
+        ctx.clip()
+        let colors = [mix(color, toward: 1, by: 0.12), mix(color, toward: 0, by: 0.10)] as CFArray
+        if let grad = CGGradient(colorsSpace: sRGB, colors: colors, locations: [0, 1]) {
+            ctx.drawLinearGradient(grad, start: CGPoint(x: r.midX, y: r.maxY), end: CGPoint(x: r.midX, y: r.minY), options: [])
+        }
+        ctx.restoreGState()
+    }
+
+    /// A person (head and shoulders with a gap between them), drawn on its own layer so the gap doesn't cut the card.
+    private static func person(_ ctx: CGContext, in r: CGRect, canvas px: Int) {
+        guard let layer = bitmapContext(px) else { return }
+        layer.setFillColor(CGColor(gray: 1, alpha: 0.95))
+        let headR = r.width * 0.155, cx = r.midX, headCY = r.minY + r.height * 0.62
+        layer.fillEllipse(in: CGRect(x: cx - headR, y: headCY - headR, width: headR * 2, height: headR * 2))
+        let sw = r.width * 0.58, sh = r.height * 0.42, sy = r.minY + r.height * 0.17
+        layer.saveGState()
+        layer.clip(to: CGRect(x: r.minX, y: sy, width: r.width, height: r.height))
+        layer.fillEllipse(in: CGRect(x: cx - sw / 2, y: sy - sh * 0.38, width: sw, height: sh))
+        layer.restoreGState()
+        let gap = r.width * 0.022
+        layer.setBlendMode(.clear)
+        layer.setLineWidth(r.width * 0.045)
+        layer.strokeEllipse(in: CGRect(x: cx - headR - gap, y: headCY - headR - gap, width: (headR + gap) * 2, height: (headR + gap) * 2))
+        if let img = layer.makeImage() { ctx.draw(img, in: CGRect(x: 0, y: 0, width: px, height: px)) }
+    }
+
+    /// The letter shown on a profile icon: the first letter or digit of the name, in upper case.
+    static func initial(of name: String) -> String? {
+        name.first { $0.isLetter || $0.isNumber }.map { String($0).uppercased() }
+    }
+
+    /// A profile icon: a rounded square in the profile color with the first letter of its name.
+    static func profileIcon(pixels px: Int, color: NSColor, name: String) -> CGImage? {
         guard let ctx = bitmapContext(px) else { return nil }
-        var rect = CGRect(x: 0, y: 0, width: px, height: px)
-        guard let source = baseIcon.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return nil }
-        ctx.interpolationQuality = .high
-        ctx.draw(source, in: rect)
-        guard let color, let target = color.usingColorSpace(.sRGB),
-              let data = ctx.data?.bindMemory(to: UInt8.self, capacity: px * px * 4) else { return ctx.makeImage() }
-
-        func hsv(_ i: Int) -> (r: Float, g: Float, b: Float, a: Float, s: Float, v: Float) {
-            let a = Float(data[i + 3]) / 255
-            let r = Float(data[i]) / 255 / a, g = Float(data[i + 1]) / 255 / a, b = Float(data[i + 2]) / 255 / a
-            let mx = max(r, g, b), mn = min(r, g, b)
-            return (r, g, b, a, mx > 0 ? (mx - mn) / mx : 0, mx)
-        }
-
-        // typical saturation and brightness of the orange background
-        var sats: [Float] = [], vals: [Float] = []
-        let step = max(1, px / 64)
-        for y in stride(from: 0, to: px, by: step) {
-            for x in stride(from: 0, to: px, by: step) {
-                let i = (y * px + x) * 4
-                guard data[i + 3] > 240 else { continue }
-                let p = hsv(i)
-                if p.s > 0.3 { sats.append(p.s); vals.append(p.v) }
-            }
-        }
-        guard !sats.isEmpty else { return ctx.makeImage() }
-        sats.sort(); vals.sort()
-        let s0 = sats[sats.count / 2], v0 = vals[vals.count / 2]
-        let tr = Float(target.redComponent), tg = Float(target.greenComponent), tb = Float(target.blueComponent)
-
-        for i in stride(from: 0, to: px * px * 4, by: 4) where data[i + 3] > 0 {
-            let p = hsv(i)
-            if p.s < 0.12 && p.v < 0.55 { continue }          // shadow and dark edges unchanged
-            let white = min(max(1 - p.s / s0, 0), 1)            // share of the white glyph
-            let shade = min(max(p.v / v0, 0.55), 1.3)           // preserved background shading
-            let out = [min(tr * shade, 1), min(tg * shade, 1), min(tb * shade, 1)]
-                .map { $0 * (1 - white) + p.v * white }
-            for c in 0..<3 { data[i + c] = UInt8(min(max(out[c] * p.a, 0), 1) * 255 + 0.5) }
+        let s = CGFloat(px)
+        let r = CGRect(x: s * 0.06, y: s * 0.06, width: s * 0.88, height: s * 0.88)
+        fillCard(ctx, r, color.usingColorSpace(.sRGB)?.cgColor ?? color.cgColor)
+        if let letter = initial(of: name) {
+            let font = NSFont.systemFont(ofSize: r.height * 0.58, weight: .semibold)
+            let text = NSAttributedString(string: letter, attributes: [.font: font, .foregroundColor: NSColor(white: 1, alpha: 0.97)])
+            let line = CTLineCreateWithAttributedString(text)
+            let b = CTLineGetImageBounds(line, ctx)
+            ctx.textPosition = CGPoint(x: r.midX - b.width / 2 - b.minX, y: r.midY - b.height / 2 - b.minY)
+            CTLineDraw(line, ctx)
         }
         return ctx.makeImage()
     }
 
-    /// The Claude++ icon: Claude's tile, its glyph scaled down on the left followed by "++" as a superscript –
-    /// in the same cream color and with rounded strokes as thick as the rays.
-    /// `color` changes only the tile color (profile launchers); `nil` = Claude's original orange.
-    static func appIcon(pixels px: Int, color: NSColor? = nil) -> CGImage? {
-        guard let src = bitmapContext(px) else { return nil }
-        var full = CGRect(x: 0, y: 0, width: px, height: px)
-        guard let source = baseIcon.cgImage(forProposedRect: &full, context: nil, hints: nil) else { return nil }
-        src.interpolationQuality = .high
-        src.draw(source, in: full)
-        guard let data = src.data?.bindMemory(to: UInt8.self, capacity: px * px * 4),
-              let bgCtx = bitmapContext(px), let sparkCtx = bitmapContext(px),
-              let bg = bgCtx.data?.bindMemory(to: UInt8.self, capacity: px * px * 4),
-              let sp = sparkCtx.data?.bindMemory(to: UInt8.self, capacity: px * px * 4) else { return nil }
-        let count = px * px * 4
-        bg.update(from: data, count: count)
-
-        func rgb(_ i: Int) -> (Float, Float, Float, Float) {
-            let a = Float(data[i + 3]) / 255
-            return (Float(data[i]) / 255 / a, Float(data[i + 1]) / 255 / a, Float(data[i + 2]) / 255 / a, a)
-        }
-        func sat(_ r: Float, _ g: Float, _ b: Float) -> (s: Float, v: Float) {
-            let mx = max(r, g, b), mn = min(r, g, b)
-            return (mx > 0 ? (mx - mn) / mx : 0, mx)
-        }
-
-        // background color (median of orange pixels) and glyph color (median of white pixels)
-        var bgR: [Float] = [], bgG: [Float] = [], bgB: [Float] = [], sats: [Float] = []
-        var spR: [Float] = [], spG: [Float] = [], spB: [Float] = []
-        for i in stride(from: 0, to: count, by: 4 * 3) where data[i + 3] > 240 {
-            let (r, g, b, _) = rgb(i)
-            let (s, v) = sat(r, g, b)
-            if s > 0.3 { bgR.append(r); bgG.append(g); bgB.append(b); sats.append(s) }
-            if s < 0.12 && v > 0.85 { spR.append(r); spG.append(g); spB.append(b) }
-        }
-        func median(_ a: [Float]) -> Float { a.isEmpty ? 1 : a.sorted()[a.count / 2] }
-        let s0 = median(sats)
-        var bgColor = (median(bgR), median(bgG), median(bgB))
-        if let target = color?.usingColorSpace(.sRGB) {
-            bgColor = (Float(target.redComponent), Float(target.greenComponent), Float(target.blueComponent))
-        }
-        let sparkColor = (median(spR), median(spG), median(spB))
-
-        // split into a background without the glyph and a glyph mask; also the glyph's bounding box
-        var minX = px, maxX = 0, minRow = px, maxRow = 0
-        for i in stride(from: 0, to: count, by: 4) where data[i + 3] > 0 {
-            let (r, g, b, a) = rgb(i)
-            let (s, v) = sat(r, g, b)
-            if s < 0.12 && v < 0.55 { continue }                      // shadow
-            // background: plain tile color (no traces of the original glyph)
-            bg[i] = UInt8(min(bgColor.0 * a, 1) * 255)
-            bg[i + 1] = UInt8(min(bgColor.1 * a, 1) * 255)
-            bg[i + 2] = UInt8(min(bgColor.2 * a, 1) * 255)
-            let t = min(max((s0 * 0.8 - s) / (s0 * 0.55), 0), 1)      // 1 = pure glyph, 0 = background
-            let w = t * t * (3 - 2 * t)
-            guard w > 0 else { continue }
-            let pa = w * a
-            sp[i] = UInt8(sparkColor.0 * pa * 255); sp[i + 1] = UInt8(sparkColor.1 * pa * 255)
-            sp[i + 2] = UInt8(sparkColor.2 * pa * 255); sp[i + 3] = UInt8(pa * 255)
-            if w > 0.5 {
-                let p = i / 4, x = p % px, row = p / px
-                minX = min(minX, x); maxX = max(maxX, x); minRow = min(minRow, row); maxRow = max(maxRow, row)
+    /// The Claude++ icon: three stacked profile cards (purple, green, blue), the front one with a person and "++".
+    static func appIcon(pixels px: Int) -> CGImage? {
+        guard let ctx = bitmapContext(px) else { return nil }
+        let s = CGFloat(px), side = s * 0.56
+        let cards: [(CGFloat, CGFloat, String)] = [(0.30, 0.34, "#8B5CF6"), (0.22, 0.24, "#22A06B"), (0.14, 0.14, "#3B82F6")]
+        for (i, (ox, oy, hex)) in cards.enumerated() {
+            let r = CGRect(x: s * ox, y: s * oy, width: side, height: side)
+            let color = NSColor(hex: hex)?.usingColorSpace(.sRGB)?.cgColor ?? CGColor(gray: 0.5, alpha: 1)
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: -s * 0.012), blur: s * 0.03, color: CGColor(gray: 0, alpha: 0.28))
+            ctx.addPath(card(r))
+            ctx.setFillColor(color)
+            ctx.fillPath()
+            ctx.restoreGState()
+            fillCard(ctx, r, color)
+            if i == cards.count - 1 {
+                let pr = r.insetBy(dx: side * 0.08, dy: side * 0.08).offsetBy(dx: -side * 0.1, dy: -side * 0.02)
+                person(ctx, in: pr, canvas: px)
+                strokePlusSigns(in: ctx, firstCenter: CGPoint(x: r.maxX - side * 0.30, y: r.maxY - side * 0.25),
+                                size: side * 0.16, gap: side * 0.03, width: side * 0.055, color: CGColor(gray: 1, alpha: 0.95))
             }
         }
-        guard maxX > minX, let bgImage = bgCtx.makeImage(), let sparkImage = sparkCtx.makeImage(),
-              let out = bitmapContext(px) else { return nil }
-
-        // layout in canvas units (0…1, y up): [glyph] ⁺⁺, group optically centered
-        let S = CGFloat(px)
-        let sparkBox = CGRect(x: CGFloat(minX), y: S - CGFloat(maxRow) - 1,
-                              width: CGFloat(maxX - minX + 1), height: CGFloat(maxRow - minRow + 1))
-        let d: CGFloat = 0.45 * S                                   // diameter of the scaled-down glyph
-        let k = d / max(sparkBox.width, sparkBox.height)
-        let plus: CGFloat = 0.125 * S, gapSpark: CGFloat = -0.035 * S, gapPlus: CGFloat = 0.022 * S
-        let groupWidth = d + gapSpark + plus * 2 + gapPlus
-        let sparkCenter = CGPoint(x: (S - groupWidth) / 2 + d / 2, y: 0.47 * S)
-
-        out.interpolationQuality = .high
-        out.draw(bgImage, in: full)
-        out.saveGState()
-        out.translateBy(x: sparkCenter.x, y: sparkCenter.y)
-        out.scaleBy(x: k, y: k)
-        out.translateBy(x: -sparkBox.midX, y: -sparkBox.midY)
-        out.draw(sparkImage, in: full)
-        out.restoreGState()
-
-        let stroke = max(0.029 * S, 1.2)
-        let cream = CGColor(srgbRed: CGFloat(sparkColor.0), green: CGFloat(sparkColor.1), blue: CGFloat(sparkColor.2), alpha: 1)
-        strokePlusSigns(in: out,
-                        firstCenter: CGPoint(x: sparkCenter.x + d / 2 + gapSpark + plus / 2, y: sparkCenter.y + 0.29 * d),
-                        size: plus, gap: gapPlus, width: stroke, color: cream)
-        return out.makeImage()
+        return ctx.makeImage()
     }
 
     // MARK: - .icns
@@ -276,11 +200,6 @@ enum Icons {
         return out
     }
 
-    /// Profile launcher icon: the same Claude++ icon, just in the profile color.
-    static func profileIcns(color: NSColor) -> Data? {
-        icns { appIcon(pixels: $0, color: color) }
-    }
-
     private static func bigEndian32(_ value: Int) -> Data {
         withUnsafeBytes(of: UInt32(value).bigEndian) { Data($0) }
     }
@@ -298,10 +217,10 @@ enum Icons {
             try? png.write(to: dir.appendingPathComponent(name))
         }
         save(appIcon(pixels: 256), "app.png")
-        for (name, hex) in profiles { save(appIcon(pixels: 256, color: NSColor(hex: hex)), "profile-\(name).png") }
+        for (name, hex) in profiles { save(profileIcon(pixels: 256, color: NSColor(hex: hex) ?? .gray, name: name), "profile-\(name).png") }
         for (name, color) in [("template", nil), ("orange", NSColor(hex: Palette.brandOrange)), ("blue", NSColor(hex: "#3B82F6"))] {
             let img = menuBar(color: color)
-            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 168, pixelsHigh: 144, bitsPerSample: 8,
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(img.size.width * 6), pixelsHigh: Int(img.size.height * 6), bitsPerSample: 8,
                                        samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                                        bytesPerRow: 0, bitsPerPixel: 0)!
             rep.size = img.size

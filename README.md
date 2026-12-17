@@ -197,7 +197,7 @@ macOS 14+ and Xcode or the Command Line Tools (`xcode-select --install`). No thi
 ./build.sh --dist       # release DMG in ./dist
 ```
 
-The build draws the app icon from your installed Claude.app, so Claude Desktop must be installed. `ClaudePlusPlus --diagnose` prints the
+The icons are drawn by the code itself (`Icons.swift`), nothing is taken from Claude.app. `ClaudePlusPlus --diagnose` prints the
 running instances and a waiting Claude update. Translations are in `Resources/<language>.lproj`; the English texts in the code
 are the keys.
 

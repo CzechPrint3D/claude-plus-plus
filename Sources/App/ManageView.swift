@@ -1,17 +1,17 @@
 import AppKit
 import SwiftUI
 
-/// Scaled-down Claude++ icons in profile colors (for the window and the menu), cached.
+/// Profile icons (color and first letter) and the Claude++ icon for the window and the menu, cached.
 @MainActor
 enum IconCache {
     private static var cache: [String: NSImage] = [:]
 
-    static func profile(_ hex: String, points: CGFloat) -> NSImage {
-        let key = "\(hex.uppercased())@\(points)"
+    static func profile(_ hex: String, name: String, points: CGFloat) -> NSImage {
+        let key = "\(hex.uppercased())|\(Icons.initial(of: name) ?? "")@\(points)"
         if let img = cache[key] { return img }
         let color = NSColor(hex: hex) ?? .gray
         let img: NSImage
-        if let cg = Icons.appIcon(pixels: Int(points * 2), color: color) {
+        if let cg = Icons.profileIcon(pixels: Int(points * 2), color: color, name: name) {
             img = NSImage(cgImage: cg, size: NSSize(width: points, height: points))
         } else {
             img = Icons.dot(color, filled: true, size: points)
@@ -128,7 +128,7 @@ private struct ProfileCard: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 14) {
-            ColorChooser(selected: profile.color, effective: store.effectiveColorHex(profile), iconSize: 44) {
+            ColorChooser(selected: profile.color, name: profile.name, effective: store.effectiveColorHex(profile), iconSize: 44) {
                 do { try store.setColor(profile.id, $0) } catch { Alerts.error(error) }
             }
 
@@ -241,6 +241,7 @@ private struct StatusPill: View {
 /// sets the color, the icon shows that color and the chosen profile color applies only to other accounts.
 private struct ColorChooser: View {
     let selected: String
+    var name: String = ""
     var effective: String? = nil
     var iconSize: CGFloat = 32
     let onPick: (String) -> Void
@@ -262,7 +263,7 @@ private struct ColorChooser: View {
                 }
             }
         } label: {
-            Image(nsImage: IconCache.profile(effective ?? selected, points: iconSize))
+            Image(nsImage: IconCache.profile(effective ?? selected, name: name, points: iconSize))
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -289,7 +290,7 @@ private struct AddProfileSheet: View {
 
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 14) {
-                ColorChooser(selected: chosen, iconSize: 52) { color = $0 }
+                ColorChooser(selected: chosen, name: name, iconSize: 52) { color = $0 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("New Profile").font(.title3.weight(.semibold))
                     Text("Click the icon to choose a color. You’ll see it in the menu bar and the Claude++ menu; in the Dock, every profile has the regular Claude icon.").font(.caption).foregroundStyle(.secondary)

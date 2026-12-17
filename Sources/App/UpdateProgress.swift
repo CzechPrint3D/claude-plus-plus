@@ -238,7 +238,7 @@ struct UpdateProgressView: View {
 
     private func itemRow(_ item: UpdateProgress.Item, spin: Double) -> some View {
         HStack(spacing: 8) {
-            Image(nsImage: IconCache.profile(item.colorHex, points: 16))
+            Image(nsImage: IconCache.profile(item.colorHex, name: item.name, points: 16))
             Text(item.name)
             Spacer()
             if [.quitting, .launching].contains(item.state) { Spinner(time: spin, size: 11) }

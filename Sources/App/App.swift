@@ -42,10 +42,15 @@ enum Entry {
         }
         // design check: icon previews into the given folder
         if let i = args.firstIndex(of: "--render-previews"), i + 1 < args.count {
-            MainActor.assumeIsolated {
-                Icons.writePreviews(to: URL(fileURLWithPath: args[i + 1]),
-                                    profiles: [("orange", Palette.brandOrange), ("blue", "#3B82F6")])
+            let dir = URL(fileURLWithPath: args[i + 1], isDirectory: true)
+            guard (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil else {
+                FileHandle.standardError.write(Data("Error: can't create the folder \(dir.path).\n".utf8))
+                exit(1)
             }
+            MainActor.assumeIsolated {
+                Icons.writePreviews(to: dir, profiles: [("Work", Palette.brandOrange), ("Personal", "#3B82F6")])
+            }
+            print("Previews written to \(dir.path)")
             exit(0)
         }
         // check from Terminal: waiting Claude update and running instances (changes nothing)

@@ -15,7 +15,7 @@ struct MenuContent: View {
                     Label {
                         Text(title(for: p))
                     } icon: {
-                        Image(nsImage: IconCache.profile(store.effectiveColorHex(p), points: 16))
+                        Image(nsImage: IconCache.profile(store.effectiveColorHex(p), name: p.name, points: 16))
                     }
                 }
                 .modifier(NumberShortcut(index: index))
