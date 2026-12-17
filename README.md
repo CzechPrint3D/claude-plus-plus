@@ -137,8 +137,8 @@ outside.
 - **Sign in with e-mail.** Google sign-in returns to Claude through a `claude://` link, and macOS delivers it to only one running instance.
   For Google, use **Sign In to a Profile**: it can quit the other instances for the moment and start them again afterwards.
 - **Notifications.** Clicks on Claude notifications also reach only one instance. For Code and Cowork sessions Claude++ then opens the
-  session in the right profile; the profile that got the click stays behind showing that the session is not available. Clicks on other
-  notifications are not forwarded.
+  session in the right profile, and when you next switch to the profile that got the click, it opens again the session that profile
+  showed before. Clicks on other notifications are not forwarded.
 - **Dock and ⌘Tab** show the Claude icon for every instance. A different icon would need a modified Claude.app, which would break its
   signature, its keychain access and updates.
 - **The sessions sidebar** is separate for each profile and account.

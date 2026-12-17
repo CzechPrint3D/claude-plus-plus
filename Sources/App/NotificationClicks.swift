@@ -160,17 +160,31 @@ struct LogFollower {
 @MainActor
 final class NotificationClickRouter {
     static let shared = NotificationClickRouter()
+    /// Called with a message for each step (the command line prints them).
+    var report: ((String) -> Void)?
     private var follower = LogFollower(url: NotificationClicks.logFile)
     private var parser = NotificationClicks.Parser()
     private var timer: Timer?
     private var recent: [String: Date] = [:]
     /// The last profile a session link went to (the front guard leaves that one in front).
     private(set) var lastSent: (pid: pid_t, at: Date)?
+    /// Sessions Claude focused, oldest first (from `setFocusedSession` lines), and the list as it was before the last click.
+    private var focused: [String] = []
+    private var focusedBeforeClick: [String] = []
+    /// The profile that got a click for a session it doesn't have shows "This session couldn't be found". The next time
+    /// that profile comes to front, Claude++ opens the session it showed before the click.
+    private var pendingRestore: (pid: pid_t, sessionID: String, until: Date)?
+    private var activationObserver: NSObjectProtocol?
 
-    func start() {
+    func start(logFile: URL = NotificationClicks.logFile) {
         guard timer == nil else { return }
-        follower = LogFollower(url: NotificationClicks.logFile)
+        follower = LogFollower(url: logFile)
         log.notice("Watching Claude's log for notification clicks that reach the wrong profile")
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            Task { @MainActor in NotificationClickRouter.shared.activated(app) }
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
             Task { @MainActor in NotificationClickRouter.shared.poll() }
         }
@@ -178,6 +192,15 @@ final class NotificationClickRouter {
 
     private func poll() {
         for line in follower.newLines() {
+            if line.contains("focusAppAndNavigate called { hasTarget: true") { focusedBeforeClick = focused }
+            if let r = line.range(of: "setFocusedSession: sessionId=local_") {
+                let id = String(line[line.index(r.lowerBound, offsetBy: 29)...].prefix(42))
+                if NotificationClicks.isSessionID(id) {
+                    focused.removeAll { $0 == id }
+                    focused.append(id)
+                    if focused.count > 30 { focused.removeFirst() }
+                }
+            }
             if let d = parser.feed(line) { route(d) }
         }
     }
@@ -191,12 +214,46 @@ final class NotificationClickRouter {
         let owners = NotificationClicks.owners(of: d.sessionID, among: store.instances)
         guard owners.count == 1, let owner = owners.first else {
             log.notice("Notification click for a session no single running profile has (\(owners.count) found); leaving it")
+            report?("\(d.sessionID.prefix(14))…: \(owners.count) running profiles have it, leaving it")
             return
         }
         recent[d.sessionID] = Date()
         lastSent = (owner.pid, Date())
-        log.notice("Notification click reached another profile; opening the session in \(store.label(forDataPath: owner.dataPath), privacy: .public) (pid \(owner.pid))")
+        if pendingRestore?.pid == owner.pid { pendingRestore = nil }   // this click decides what that profile shows
+        let ownerName = store.label(forDataPath: owner.dataPath)
+        log.notice("Notification click reached another profile; opening the session in \(ownerName, privacy: .public) (pid \(owner.pid))")
+        report?("\(d.sessionID.prefix(14))… belongs to \"\(ownerName)\": sent the session link to pid \(owner.pid)")
         ClaudeControl.open(link: NotificationClicks.link(for: d.sessionID), in: owner.app)
+        rememberRestore(clicked: d.sessionID, owner: owner, among: store.instances)
+    }
+
+    /// The profile that got the click is the other one whose session was focused last before the click.
+    private func rememberRestore(clicked: String, owner: ClaudeControl.Instance, among instances: [ClaudeControl.Instance]) {
+        let others = instances.filter { $0.pid != owner.pid }
+        for id in focusedBeforeClick.reversed() where id != clicked {
+            let holders = NotificationClicks.owners(of: id, among: others)
+            if holders.count == 1, let receiver = holders.first {
+                pendingRestore = (receiver.pid, id, Date().addingTimeInterval(3600))
+                report?("will reopen \(id.prefix(14))… in pid \(receiver.pid) when it comes to front")
+                return
+            }
+        }
+    }
+
+    private func activated(_ app: NSRunningApplication?) {
+        guard let pending = pendingRestore, let app, app.processIdentifier == pending.pid else { return }
+        guard Date() < pending.until, !app.isTerminated else { pendingRestore = nil; return }
+        // a new notification click for this profile decides what it shows
+        if let click = NotificationFrontGuard.shared.lastClick, click.pid == pending.pid, Date().timeIntervalSince(click.at) < 3 {
+            pendingRestore = nil
+            return
+        }
+        pendingRestore = nil
+        let store = ProfileStore.shared
+        let name = store.instances.first { $0.pid == pending.pid }.map { store.label(forDataPath: $0.dataPath) } ?? "pid \(pending.pid)"
+        log.notice("Reopening the session \(name, privacy: .public) showed before a misrouted notification click")
+        report?("pid \(pending.pid) came to front: reopened \(pending.sessionID.prefix(14))…")
+        ClaudeControl.open(link: NotificationClicks.link(for: pending.sessionID), in: app)
     }
 }
 
@@ -217,6 +274,8 @@ final class NotificationFrontGuard {
     private var stream: Process?
     private var buffer = Data()
     private var click: (pid: pid_t, until: Date, handled: Bool)?
+    /// The process the last notification click was delivered to.
+    private(set) var lastClick: (pid: pid_t, at: Date)?
     private var observer: NSObjectProtocol?
     private var restarts = 0
     private var stopping = false
@@ -299,6 +358,7 @@ final class NotificationFrontGuard {
     private func clicked(_ pid: pid_t) {
         guard let app = NSRunningApplication(processIdentifier: pid), ClaudeControl.isClaude(app) else { return }
         click = (pid, Date().addingTimeInterval(2), false)
+        lastClick = (pid, Date())
         report?("notification click delivered to pid \(pid)")
         // macOS brings an instance to front a few milliseconds later; check after it, and again on each activation
         for delay in [0.3, 1.0] {

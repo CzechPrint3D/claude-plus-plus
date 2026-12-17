@@ -183,11 +183,14 @@ enum CLI {
     /// Lists misrouted notification clicks (or follows the log for a while); `--forward` sends the last one
     /// (or, when following, each one) to the profile that has the session, as the app does.
     private static func notificationClicks(file: String?, follow: Double?, forward: Bool, front: Bool) {
-        if front, let seconds = follow {
-            // the front guard of the app, for a while (test): prints each click and each correction
+        if let seconds = follow, forward || front {
+            // what the app does, for a while (test): prints each click and each correction
             let guardian = NotificationFrontGuard.shared
-            guardian.report = { print($0) }
-            guardian.start()
+            if front { guardian.report = { print($0) }; guardian.start() }
+            if forward {
+                NotificationClickRouter.shared.report = { print($0) }
+                NotificationClickRouter.shared.start(logFile: file.map { URL(fileURLWithPath: $0) } ?? NotificationClicks.logFile)
+            }
             print("Watching notification clicks for \(Int(seconds)) s...")
             RunLoop.main.run(until: Date().addingTimeInterval(seconds))
             guardian.stop()

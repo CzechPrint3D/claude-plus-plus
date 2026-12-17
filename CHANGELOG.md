@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.2 (2026-12-17)
+
+- **No "This session couldn't be found" left behind.** When a notification click reaches a profile without that session, Claude++
+  opens the session in the right profile (1.3.0) and now also remembers what the other profile showed before the click: the next time
+  you switch to it, that session is open again.
+
 ## 1.3.1 (2026-12-17)
 
 - **The profile that gets a notification click stays in front.** macOS delivers the click to the right Claude instance, which opens
