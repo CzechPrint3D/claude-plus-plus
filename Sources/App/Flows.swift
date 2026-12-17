@@ -18,55 +18,55 @@ enum Alerts {
     }
 
     static func error(_ error: Error) {
-        info("Nepovedlo se", error.localizedDescription, style: .warning)
+        info(String(localized: "Something went wrong"), error.localizedDescription, style: .warning)
     }
 
     static func addCancel(_ alert: NSAlert) {
-        let cancel = alert.addButton(withTitle: "Zrušit")
+        let cancel = alert.addButton(withTitle: String(localized: "Cancel"))
         cancel.keyEquivalent = "\u{1b}"
     }
 }
 
-/// „Přihlásit profil“: upozorní na přihlášení e-mailem a volitelně dočasně ukončí ostatní instance.
+/// “Sign In to a Profile”: points out email sign-in and optionally quits the other instances temporarily.
 @MainActor
 enum LoginFlow {
     static func start(_ p: Profile) {
         let store = ProfileStore.shared
         store.refresh()
         let others = store.instances.filter { !ClaudeControl.sameFolder($0.dataPath, p.dataPath) }
-        let names = others.map { "„\(store.label(forDataPath: $0.dataPath))“" }.joined(separator: ", ")
+        let names = others.map { String(localized: "“\(store.label(forDataPath: $0.dataPath))”") }.joined(separator: ", ")
         let canQuitOthers = !others.isEmpty && store.unreadableCount == 0
 
         var text: String
         if others.isEmpty && store.unreadableCount == 0 {
-            text = "Profil se otevře ve vlastním okně Clauda. Jiná instance Clauda neběží, takže můžeš použít "
-                + "jakékoli přihlášení, i přes Google."
+            text = String(localized: """
+            The profile opens in its own Claude window. No other Claude instance is running, so you can use \
+            any sign-in method, including Google.
+            """)
         } else {
-            text = """
-            Profil se otevře ve vlastním okně Clauda. Přihlas se v něm e-mailem (Continue with email) \
-            a ověřovací kód z e-mailu zadej přímo do tohoto okna.
+            text = String(localized: """
+            The profile opens in its own Claude window. Sign in there with email (Continue with email) \
+            and enter the verification code from the email directly in that window.
 
-            Přihlášení přes Google se vrací do aplikace odkazem claude://, který macOS předá jen jedné \
-            z běžících instancí Clauda, takže by se přihlásil jiný profil.
-            """
+            Google sign-in returns to the app through a claude:// link, which macOS passes to only one \
+            of the running Claude instances, so a different profile would get signed in.
+            """)
             if store.unreadableCount > 0 {
-                text += "\n\nOstatní instance teď nejde bezpečně ukončit, protože některou z nich nejde rozpoznat."
+                text += "\n\n" + String(localized: "The other instances can’t be quit safely right now because one of them can’t be identified.")
             }
         }
         if canQuitOthers {
-            text += """
-
-
-            Pro přihlášení přes Google můžu ostatní instance (\(names)) dočasně ukončit \
-            a po přihlášení je znovu spustit. Rozdělaná práce v nich (běžící úlohy v Code nebo Coworku) se přeruší.
-            """
+            text += "\n\n" + String(localized: """
+            To sign in with Google, Claude++ can temporarily quit the other instances (\(names)) \
+            and reopen them after you sign in. Work in progress in them (running tasks in Code or Cowork) will be interrupted.
+            """)
         }
 
         let alert = NSAlert()
-        alert.messageText = "Přihlášení profilu „\(p.name)“"
+        alert.messageText = String(localized: "Sign in to profile “\(p.name)”")
         alert.informativeText = text
-        alert.addButton(withTitle: store.isRunning(p) ? "Přepnout na profil" : "Otevřít profil")
-        if canQuitOthers { alert.addButton(withTitle: "Ukončit ostatní a otevřít") }
+        alert.addButton(withTitle: store.isRunning(p) ? String(localized: "Switch to Profile") : String(localized: "Open Profile"))
+        if canQuitOthers { alert.addButton(withTitle: String(localized: "Quit Others and Open")) }
         Alerts.addCancel(alert)
 
         let response = Alerts.run(alert)
@@ -88,7 +88,7 @@ enum LoginFlow {
         }
         let quit = others.filter { $0.app.isTerminated }
         let stuck = others.filter { !$0.app.isTerminated }
-        // zapamatovat (i na disk) až ty, které se opravdu ukončily; další přihlášení se přidá k nim
+        // remember (on disk too) only those that really quit; another sign-in is added to them
         store.addPendingLogin(profile: p, relaunch: quit.map {
             PendingLogin.Relaunch(dataPath: $0.dataPath, codeConfigDir: $0.codeConfigDir,
                                   label: store.label(forDataPath: $0.dataPath))
@@ -96,37 +96,42 @@ enum LoginFlow {
         store.refresh()
 
         if stuck.isEmpty {
-            Alerts.info("Přihlas se v okně profilu „\(p.name)“",
-                        "Teď běží jen tento profil, takže se k němu vrátí i přihlášení přes Google. "
-                        + "Až budeš přihlášený, otevři nabídku Claude++ v liště a zvol „Dokončit přihlášení“ – "
-                        + "ostatní profily se znovu spustí.")
+            Alerts.info(String(localized: "Sign in using the window of profile “\(p.name)”"),
+                        String(localized: """
+                        Only this profile is running now, so Google sign-in will return to it too. \
+                        Once you’re signed in, open the Claude++ menu in the menu bar and choose “Finish Sign-In” — \
+                        the other profiles will reopen.
+                        """))
         } else {
-            let names = stuck.map { "„\(store.label(forDataPath: $0.dataPath))“" }.joined(separator: ", ")
-            Alerts.info("Některé instance se neukončily",
-                        "Instance \(names) stále běží (možná se ptá na potvrzení). Zavři je ručně (⌘Q), "
-                        + "jinak se přihlášení přes Google může vrátit do nich.", style: .warning)
+            let names = stuck.map { String(localized: "“\(store.label(forDataPath: $0.dataPath))”") }.joined(separator: ", ")
+            Alerts.info(String(localized: "Some instances didn’t quit"),
+                        String(localized: """
+                        The instances \(names) are still running (one may be asking for confirmation). Quit them manually (⌘Q); \
+                        otherwise Google sign-in might return to them.
+                        """), style: .warning)
         }
         store.open(p)
     }
 
-    /// Znovu spustí instance ukončené kvůli přihlášení (jen ty, které mezitím samy neběží).
+    /// Reopens the instances quit for the sign-in (only those that aren't already running again).
     static func finish() {
         let store = ProfileStore.shared
         guard store.pendingLogin != nil else { return }
         store.refresh()
         guard store.unreadableCount == 0 else {
-            Alerts.info("Zatím nic nespouštím",
-                        "Některou běžící instanci Clauda nejde rozpoznat. Zkus „Dokončit přihlášení“ za chvíli znovu.", style: .warning)
+            Alerts.info(String(localized: "Not reopening anything yet"),
+                        String(localized: "A running Claude instance can’t be identified. Try “Finish Sign-In” again in a moment."), style: .warning)
             return
         }
         guard !store.isUpdating, !store.isRelaunchingAfterUpdate else {
-            Alerts.info("Zatím nic nespouštím", "Probíhá aktualizace Clauda nebo spouštění profilů po ní. Zkus „Dokončit přihlášení“ za chvíli znovu.", style: .warning)
+            Alerts.info(String(localized: "Not reopening anything yet"),
+                        String(localized: "Claude is being updated or profiles are reopening after an update. Try “Finish Sign-In” again in a moment."), style: .warning)
             return
         }
         guard let pending = store.takePendingLogin() else { return }
         var started: [String] = []
         for r in pending.relaunch {
-            // jen absolutní cesta, žádný symbolický odkaz, nic, co už běží nebo se právě spouští
+            // only an absolute path, no symbolic link, nothing already running or being opened
             guard r.dataPath.hasPrefix("/"), !ClaudeControl.isSymlink(r.dataPath),
                   !started.contains(where: { ClaudeControl.sameFolder($0, r.dataPath) }),
                   !store.instances.contains(where: { ClaudeControl.sameFolder($0.dataPath, r.dataPath) }) else { continue }
@@ -136,8 +141,8 @@ enum LoginFlow {
     }
 }
 
-/// Odebrání profilu: data se mažou (přesunem do Koše) jen po dvojím výslovném potvrzení
-/// a jen přesně ty složky, které dialog ukázal.
+/// Removing a profile: data is deleted (moved to the Trash) only after two explicit confirmations,
+/// and only exactly the folders the dialog showed.
 @MainActor
 enum RemoveFlow {
     static func run(_ p: Profile) {
@@ -145,25 +150,27 @@ enum RemoveFlow {
         guard !p.isDefault else { return }
         store.refresh()
         if store.isRunning(p) {
-            Alerts.info("Profil „\(p.name)“ běží", "Nejdřív ho ukonči (⌘Q v jeho okně), pak ho můžeš odebrat.", style: .warning)
+            Alerts.info(String(localized: "Profile “\(p.name)” is running"),
+                        String(localized: "Quit it first (⌘Q in its window), then you can remove it."), style: .warning)
             return
         }
         let targets: [URL]
         do { targets = try store.trashTargets(for: p) } catch { Alerts.error(error); return }
-        let list = targets.isEmpty ? "• (žádné složky zatím neexistují)" : targets.map { "• " + Paths.tilde($0.path) }.joined(separator: "\n")
+        let list = targets.isEmpty ? "• " + String(localized: "(no folders exist yet)") : targets.map { "• " + Paths.tilde($0.path) }.joined(separator: "\n")
 
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Odebrat profil „\(p.name)“?"
-        alert.informativeText = """
-        Data profilu (přihlášení, historie, nastavení):
+        alert.messageText = String(localized: "Remove profile “\(p.name)”?")
+        let reuseName = p.dataFolder.map { String($0.dropFirst("Claude-".count)) } ?? p.name
+        alert.informativeText = String(localized: """
+        Profile data (sign-in, history, settings):
         \(list)
 
-        Data můžeš ponechat – nový profil s názvem „\(p.dataFolder.map { String($0.dropFirst("Claude-".count)) } ?? p.name)“ je později použije znovu.
-        """
-        alert.addButton(withTitle: "Odebrat, data ponechat")
+        You can keep the data — a new profile named “\(reuseName)” will reuse it later.
+        """)
+        alert.addButton(withTitle: String(localized: "Remove, Keep Data"))
         Alerts.addCancel(alert)
-        let delete = alert.addButton(withTitle: "Odebrat a smazat data…")
+        let delete = alert.addButton(withTitle: String(localized: "Remove and Delete Data…"))
         delete.hasDestructiveAction = true
 
         switch Alerts.run(alert) {
@@ -172,15 +179,15 @@ enum RemoveFlow {
         case .alertThirdButtonReturn:
             let confirm = NSAlert()
             confirm.alertStyle = .critical
-            confirm.messageText = "Opravdu smazat data profilu „\(p.name)“?"
-            confirm.informativeText = """
-            Tyto složky se přesunou do Koše:
+            confirm.messageText = String(localized: "Are you sure you want to delete the data of profile “\(p.name)”?")
+            confirm.informativeText = String(localized: """
+            These folders will be moved to the Trash:
             \(list)
 
-            Profil se tím odhlásí a přijde o svou historii. Dokud Koš nevysypeš, jdou složky vrátit.
-            """
-            Alerts.addCancel(confirm)                       // výchozí tlačítko (Return) je Zrušit
-            let ok = confirm.addButton(withTitle: "Přesunout do Koše")
+            The profile will be signed out and lose its history. You can restore the folders until you empty the Trash.
+            """)
+            Alerts.addCancel(confirm)                       // the default button (Return) is Cancel
+            let ok = confirm.addButton(withTitle: String(localized: "Move to Trash"))
             ok.hasDestructiveAction = true
             if Alerts.run(confirm) == .alertSecondButtonReturn {
                 do { try store.remove(p.id, deleteData: true, confirmed: targets) } catch { Alerts.error(error) }
@@ -191,17 +198,17 @@ enum RemoveFlow {
     }
 }
 
-/// Přejmenování profilu (datová složka zůstává stejná).
+/// Renaming a profile (the data folder stays the same).
 @MainActor
 enum RenameFlow {
     static func run(_ p: Profile) {
         let alert = NSAlert()
-        alert.messageText = "Přejmenovat profil „\(p.name)“"
-        alert.informativeText = "Mění se jen název v Claude++. Datová složka i přihlášení zůstanou."
+        alert.messageText = String(localized: "Rename profile “\(p.name)”")
+        alert.informativeText = String(localized: "Only the name in Claude++ changes. The data folder and sign-in stay the same.")
         let field = NSTextField(string: p.name)
         field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
         alert.accessoryView = field
-        alert.addButton(withTitle: "Přejmenovat")
+        alert.addButton(withTitle: String(localized: "Rename"))
         Alerts.addCancel(alert)
         alert.window.initialFirstResponder = field
         guard Alerts.run(alert) == .alertFirstButtonReturn else { return }

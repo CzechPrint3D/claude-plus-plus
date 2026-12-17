@@ -1,11 +1,11 @@
 import AppKit
 
-/// Kreslení ikon: barevné tečky do nabídky, ikona v liště a ikony aplikací (.icns).
+/// Icon drawing: colored dots for the menu, the menu bar icon and app icons (.icns).
 ///
-/// Ikony spouštěčů jsou ikona Clauda přebarvená na barvu profilu (bez písmen a odznaků).
-/// Ikona Claude++ je stoh tří různobarevných ikon Clauda – symbol více profilů.
+/// Launcher icons are Claude's icon recolored to the profile color (no letters or badges).
+/// The Claude++ icon is a stack of three differently colored Claude icons – a symbol of multiple profiles.
 enum Icons {
-    // MARK: - Nabídka
+    // MARK: - Menu
 
     static func dot(_ color: NSColor, filled: Bool, size: CGFloat = 12) -> NSImage {
         let img = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
@@ -25,15 +25,15 @@ enum Icons {
         return img
     }
 
-    // MARK: - Lišta
+    // MARK: - Menu bar
 
-    /// Znak Clauda z jeho balíčku (jen čtení; TrayIconTemplate je černá šablona s průhledností).
+    /// Claude's glyph from its bundle (read-only; TrayIconTemplate is a black template with transparency).
     private static let claudeGlyph: NSImage? = {
         guard let url = ClaudeControl.appURL, let bundle = Bundle(url: url) else { return nil }
         return bundle.image(forResource: "TrayIconTemplate")
     }()
 
-    /// Dva křížky „++“ kreslené zaoblenými tahy (stejný jazyk jako paprsky znaku Clauda).
+    /// Two "++" crosses drawn with rounded strokes (the same style as the rays of Claude's glyph).
     static func strokePlusSigns(in ctx: CGContext, firstCenter c: CGPoint, size p: CGFloat, gap: CGFloat,
                                 width w: CGFloat, color: CGColor) {
         ctx.saveGState()
@@ -52,9 +52,9 @@ enum Icons {
         ctx.restoreGState()
     }
 
-    /// Ikona „Claude++“ v liště: znak Clauda a za ním „++“ jako horní index.
-    /// Když je v popředí okno některého profilu, má barvu profilu; jinak je to šablona
-    /// v barvě lišty jako ostatní ikony.
+    /// The "Claude++" menu bar icon: Claude's glyph followed by "++" as a superscript.
+    /// When a profile's window is in front, it has the profile's color; otherwise it's a template
+    /// in the menu bar color like other icons.
     static func menuBar(color: NSColor?) -> NSImage {
         let glyphSide: CGFloat = 15.5, plus: CGFloat = 5.0, gapGlyph: CGFloat = 0.6, gapPlus: CGFloat = 1.0
         let size = NSSize(width: ceil(glyphSide + gapGlyph + plus * 2 + gapPlus) + 0.5, height: 18)
@@ -81,10 +81,10 @@ enum Icons {
         return img
     }
 
-    // MARK: - Ikona Clauda
+    // MARK: - Claude icon
 
-    /// Ikona Clauda: soubor .icns z jeho balíčku (spolehlivé i z příkazové řádky),
-    /// jinak ikona, kterou ukazuje Finder.
+    /// Claude's icon: the .icns file from its bundle (reliable even from the command line),
+    /// otherwise the icon Finder shows.
     static func claudeIcon() -> NSImage {
         if let url = ClaudeControl.appURL,
            let info = NSDictionary(contentsOf: url.appendingPathComponent("Contents/Info.plist")) as? [String: Any],
@@ -99,7 +99,7 @@ enum Icons {
         return NSImage(named: NSImage.applicationIconName) ?? NSImage()
     }
 
-    /// Ikona Clauda načtená jednou.
+    /// Claude's icon, loaded once.
     private static let baseIcon = claudeIcon()
 
     private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -109,8 +109,8 @@ enum Icons {
                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
     }
 
-    /// Ikona Clauda přebarvená na `color`: oranžové pozadí dostane novou barvu (se zachovaným
-    /// stínováním), bílý znak a stín zůstanou. `nil` = původní barvy.
+    /// Claude's icon recolored to `color`: the orange background gets the new color (with its shading
+    /// preserved); the white glyph and the shadow stay. `nil` = original colors.
     static func claudeIcon(pixels px: Int, color: NSColor?) -> CGImage? {
         guard let ctx = bitmapContext(px) else { return nil }
         var rect = CGRect(x: 0, y: 0, width: px, height: px)
@@ -127,7 +127,7 @@ enum Icons {
             return (r, g, b, a, mx > 0 ? (mx - mn) / mx : 0, mx)
         }
 
-        // typická sytost a jas oranžového pozadí
+        // typical saturation and brightness of the orange background
         var sats: [Float] = [], vals: [Float] = []
         let step = max(1, px / 64)
         for y in stride(from: 0, to: px, by: step) {
@@ -145,9 +145,9 @@ enum Icons {
 
         for i in stride(from: 0, to: px * px * 4, by: 4) where data[i + 3] > 0 {
             let p = hsv(i)
-            if p.s < 0.12 && p.v < 0.55 { continue }          // stín a tmavé okraje beze změny
-            let white = min(max(1 - p.s / s0, 0), 1)            // podíl bílého znaku
-            let shade = min(max(p.v / v0, 0.55), 1.3)           // zachované stínování pozadí
+            if p.s < 0.12 && p.v < 0.55 { continue }          // shadow and dark edges unchanged
+            let white = min(max(1 - p.s / s0, 0), 1)            // share of the white glyph
+            let shade = min(max(p.v / v0, 0.55), 1.3)           // preserved background shading
             let out = [min(tr * shade, 1), min(tg * shade, 1), min(tb * shade, 1)]
                 .map { $0 * (1 - white) + p.v * white }
             for c in 0..<3 { data[i + c] = UInt8(min(max(out[c] * p.a, 0), 1) * 255 + 0.5) }
@@ -155,9 +155,9 @@ enum Icons {
         return ctx.makeImage()
     }
 
-    /// Ikona Claude++: dlaždice Clauda, jeho znak zmenšený vlevo a za ním „++“ jako horní index –
-    /// stejnou krémovou barvou a stejně silnými zaoblenými tahy jako paprsky.
-    /// `color` mění jen barvu dlaždice (spouštěče profilů); `nil` = původní oranžová Clauda.
+    /// The Claude++ icon: Claude's tile, its glyph scaled down on the left followed by "++" as a superscript –
+    /// in the same cream color and with rounded strokes as thick as the rays.
+    /// `color` changes only the tile color (profile launchers); `nil` = Claude's original orange.
     static func appIcon(pixels px: Int, color: NSColor? = nil) -> CGImage? {
         guard let src = bitmapContext(px) else { return nil }
         var full = CGRect(x: 0, y: 0, width: px, height: px)
@@ -180,7 +180,7 @@ enum Icons {
             return (mx > 0 ? (mx - mn) / mx : 0, mx)
         }
 
-        // barva pozadí (medián oranžových pixelů) a barva znaku (medián bílých pixelů)
+        // background color (median of orange pixels) and glyph color (median of white pixels)
         var bgR: [Float] = [], bgG: [Float] = [], bgB: [Float] = [], sats: [Float] = []
         var spR: [Float] = [], spG: [Float] = [], spB: [Float] = []
         for i in stride(from: 0, to: count, by: 4 * 3) where data[i + 3] > 240 {
@@ -197,17 +197,17 @@ enum Icons {
         }
         let sparkColor = (median(spR), median(spG), median(spB))
 
-        // rozdělení na pozadí bez znaku a masku znaku; zároveň obrys znaku
+        // split into a background without the glyph and a glyph mask; also the glyph's bounding box
         var minX = px, maxX = 0, minRow = px, maxRow = 0
         for i in stride(from: 0, to: count, by: 4) where data[i + 3] > 0 {
             let (r, g, b, a) = rgb(i)
             let (s, v) = sat(r, g, b)
-            if s < 0.12 && v < 0.55 { continue }                      // stín
-            // pozadí: čistá barva dlaždice (bez stop po původním znaku)
+            if s < 0.12 && v < 0.55 { continue }                      // shadow
+            // background: plain tile color (no traces of the original glyph)
             bg[i] = UInt8(min(bgColor.0 * a, 1) * 255)
             bg[i + 1] = UInt8(min(bgColor.1 * a, 1) * 255)
             bg[i + 2] = UInt8(min(bgColor.2 * a, 1) * 255)
-            let t = min(max((s0 * 0.8 - s) / (s0 * 0.55), 0), 1)      // 1 = čistý znak, 0 = pozadí
+            let t = min(max((s0 * 0.8 - s) / (s0 * 0.55), 0), 1)      // 1 = pure glyph, 0 = background
             let w = t * t * (3 - 2 * t)
             guard w > 0 else { continue }
             let pa = w * a
@@ -221,11 +221,11 @@ enum Icons {
         guard maxX > minX, let bgImage = bgCtx.makeImage(), let sparkImage = sparkCtx.makeImage(),
               let out = bitmapContext(px) else { return nil }
 
-        // rozvržení v jednotkách plátna (0…1, y nahoru): [znak] ⁺⁺, skupina opticky na středu
+        // layout in canvas units (0…1, y up): [glyph] ⁺⁺, group optically centered
         let S = CGFloat(px)
         let sparkBox = CGRect(x: CGFloat(minX), y: S - CGFloat(maxRow) - 1,
                               width: CGFloat(maxX - minX + 1), height: CGFloat(maxRow - minRow + 1))
-        let d: CGFloat = 0.45 * S                                   // průměr zmenšeného znaku
+        let d: CGFloat = 0.45 * S                                   // diameter of the scaled-down glyph
         let k = d / max(sparkBox.width, sparkBox.height)
         let plus: CGFloat = 0.125 * S, gapSpark: CGFloat = -0.035 * S, gapPlus: CGFloat = 0.022 * S
         let groupWidth = d + gapSpark + plus * 2 + gapPlus
@@ -255,7 +255,7 @@ enum Icons {
         ("ic07", 128), ("ic13", 256), ("ic08", 256), ("ic14", 512), ("ic09", 512), ("ic10", 1024),
     ]
 
-    /// Soubor .icns složený z PNG obrázků (formát podporovaný macOS od 10.7).
+    /// An .icns file made of PNG images (a format supported by macOS since 10.7).
     static func icns(render: (Int) -> CGImage?) -> Data? {
         var pngs: [Int: Data] = [:]
         var body = Data()
@@ -276,7 +276,7 @@ enum Icons {
         return out
     }
 
-    /// Ikona spouštěče profilu: stejná ikona Claude++, jen v barvě profilu.
+    /// Profile launcher icon: the same Claude++ icon, just in the profile color.
     static func profileIcns(color: NSColor) -> Data? {
         icns { appIcon(pixels: $0, color: color) }
     }
@@ -285,21 +285,21 @@ enum Icons {
         withUnsafeBytes(of: UInt32(value).bigEndian) { Data($0) }
     }
 
-    /// Ikona samotné aplikace Claude++ (volá build.sh přes --render-app-icon).
+    /// The icon of the Claude++ app itself (build.sh calls it via --render-app-icon).
     static func writeAppIcon(to url: URL) -> Bool {
         guard let data = icns(render: { appIcon(pixels: $0) }) else { return false }
         return (try? data.write(to: url)) != nil
     }
 
-    /// Náhledy ikon do složky (pro kontrolu vzhledu: --render-previews <složka>).
+    /// Icon previews into a folder (for checking the look: --render-previews <folder>).
     static func writePreviews(to dir: URL, profiles: [(String, String)]) {
         func save(_ img: CGImage?, _ name: String) {
             guard let img, let png = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) else { return }
             try? png.write(to: dir.appendingPathComponent(name))
         }
         save(appIcon(pixels: 256), "app.png")
-        for (name, hex) in profiles { save(appIcon(pixels: 256, color: NSColor(hex: hex)), "profil-\(name).png") }
-        for (name, color) in [("sablona", nil), ("oranzova", NSColor(hex: Palette.brandOrange)), ("modra", NSColor(hex: "#3B82F6"))] {
+        for (name, hex) in profiles { save(appIcon(pixels: 256, color: NSColor(hex: hex)), "profile-\(name).png") }
+        for (name, color) in [("template", nil), ("orange", NSColor(hex: Palette.brandOrange)), ("blue", NSColor(hex: "#3B82F6"))] {
             let img = menuBar(color: color)
             let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 168, pixelsHigh: 144, bitsPerSample: 8,
                                        samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
@@ -311,7 +311,7 @@ enum Icons {
             NSRect(origin: .zero, size: img.size).fill()
             img.draw(in: NSRect(origin: .zero, size: img.size))
             NSGraphicsContext.restoreGraphicsState()
-            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("lista-\(name).png"))
+            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("menubar-\(name).png"))
         }
     }
 }

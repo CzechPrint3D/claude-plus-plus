@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Zmenšené ikony Claude++ v barvách profilů (do okna a do nabídky), s mezipamětí.
+/// Scaled-down Claude++ icons in profile colors (for the window and the menu), cached.
 @MainActor
 enum IconCache {
     private static var cache: [String: NSImage] = [:]
@@ -30,7 +30,7 @@ enum IconCache {
     }
 }
 
-/// Okno „Správa profilů“ (Nastavení aplikace, ⌘,).
+/// The “Manage Profiles” window (app Settings, ⌘,).
 struct ManageView: View {
     @EnvironmentObject private var store: ProfileStore
     @State private var showAdd = false
@@ -77,9 +77,12 @@ struct ManageView: View {
         HStack(alignment: .center, spacing: 14) {
             Image(nsImage: IconCache.app(points: 56))
             VStack(alignment: .leading, spacing: 3) {
-                Text("Profily Clauda").font(.title2.weight(.semibold))
-                Text("Každý profil je originální Claude s vlastními daty a vlastním přihlášením."
-                     + store.accountRules.map { " Účty @\($0.domains.joined(separator: ", @")) mají vždy barvu „\($0.label)“." }.joined())
+                Text("Claude Profiles").font(.title2.weight(.semibold))
+                Text(String(localized: "Each profile is the original Claude with its own data and its own sign-in.")
+                     + store.accountRules.map { rule -> String in
+                         let domains = rule.domains.joined(separator: ", @")
+                         return " " + String(localized: "Accounts @\(domains) always use the “\(rule.label)” color.")
+                     }.joined())
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -88,7 +91,7 @@ struct ManageView: View {
             Button {
                 showAdd = true
             } label: {
-                Label("Přidat profil", systemImage: "plus")
+                Label("Add Profile", systemImage: "plus")
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
@@ -97,19 +100,19 @@ struct ManageView: View {
 
     private var footer: some View {
         HStack(spacing: 12) {
-            Toggle("Spouštět Claude++ po přihlášení do macOS", isOn: Binding(
+            Toggle("Open Claude++ at Login", isOn: Binding(
                 get: { store.launchAtLogin },
                 set: { store.setLaunchAtLogin($0) }))
             .toggleStyle(.switch)
             .controlSize(.small)
             Spacer()
             Menu {
-                Button("Zobrazit konfiguraci (JSON) ve Finderu") {
+                Button("Show Configuration (JSON) in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([Paths.configFile])
                 }
-                Button("Znovu načíst konfiguraci") { store.reload() }
+                Button("Reload Configuration") { store.reload() }
             } label: {
-                Label("Další", systemImage: "ellipsis.circle")
+                Label("More", systemImage: "ellipsis.circle")
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
@@ -117,7 +120,7 @@ struct ManageView: View {
     }
 }
 
-// MARK: - Karta profilu
+// MARK: - Profile card
 
 private struct ProfileCard: View {
     let profile: Profile
@@ -134,8 +137,8 @@ private struct ProfileCard: View {
                     Text(profile.name)
                         .font(.headline)
                         .onTapGesture(count: 2) { RenameFlow.run(profile) }
-                        .help("Dvojklikem přejmenuješ")
-                    if profile.isDefault { Pill(text: "výchozí", color: .secondary) }
+                        .help("Double-click to rename")
+                    if profile.isDefault { Pill(text: String(localized: "default"), color: .secondary) }
                     StatusPill(running: store.isRunning(profile), front: store.isFront(profile))
                 }
                 Label(accountText, systemImage: "person.crop.circle")
@@ -152,29 +155,29 @@ private struct ProfileCard: View {
                                          set: { on in
                                              do { try store.setSeparateCode(profile.id, on) } catch { Alerts.error(error) }
                                          })) {
-                        Text("Vlastní konfigurace záložky Code (~/\(ProfileStore.codeFolder(forDataFolder: profile.dataFolder ?? "Claude-")))")
+                        Text("Own Claude Code settings (~/\(ProfileStore.codeFolder(forDataFolder: profile.dataFolder ?? "Claude-")))")
                             .font(.caption)
                     }
                     .toggleStyle(.checkbox)
                     .controlSize(.small)
-                    .help("Předá profilu CLAUDE_CONFIG_DIR. Projeví se po příštím spuštění profilu.")
+                    .help("Passes CLAUDE_CONFIG_DIR to the profile. Takes effect the next time the profile opens.")
                 }
             }
 
             Spacer(minLength: 8)
 
             HStack(spacing: 6) {
-                Button(store.isRunning(profile) ? "Přepnout" : "Spustit") { store.open(profile) }
+                Button(store.isRunning(profile) ? "Switch" : "Open") { store.open(profile) }
                     .controlSize(.regular)
                 Menu {
-                    Button("Přihlásit…") { LoginFlow.start(profile) }
-                    Button("Přejmenovat…") { RenameFlow.run(profile) }
-                    Button("Zobrazit data ve Finderu") {
+                    Button("Sign In…") { LoginFlow.start(profile) }
+                    Button("Rename…") { RenameFlow.run(profile) }
+                    Button("Show Data in Finder") {
                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: profile.dataPath)])
                     }
                     if !profile.isDefault {
                         Divider()
-                        Button("Odebrat profil…", role: .destructive) { RemoveFlow.run(profile) }
+                        Button("Remove Profile…", role: .destructive) { RemoveFlow.run(profile) }
                     }
                 } label: {
                     Image(systemName: "ellipsis")
@@ -182,7 +185,7 @@ private struct ProfileCard: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .help("Další akce")
+                .help("More Actions")
             }
         }
         .padding(14)
@@ -200,9 +203,11 @@ private struct ProfileCard: View {
     }
 
     private var accountText: String {
-        guard let domain = store.accountDomains[profile.id] else { return "Účet: nezjištěn (nepřihlášen nebo zatím nerozpoznán)" }
-        if let rule = store.accountRule(for: profile) { return "Účet @\(domain) · barva \(rule.label)" }
-        return "Účet @\(domain)"
+        guard let domain = store.accountDomains[profile.id] else {
+            return String(localized: "Account: unknown (not signed in or not detected yet)")
+        }
+        if let rule = store.accountRule(for: profile) { return String(localized: "Account @\(domain) · color \(rule.label)") }
+        return String(localized: "Account @\(domain)")
     }
 }
 
@@ -223,17 +228,17 @@ private struct StatusPill: View {
     let front: Bool
     var body: some View {
         if front {
-            Pill(text: "● v popředí", color: .green)
+            Pill(text: String(localized: "● in front"), color: .green)
         } else if running {
-            Pill(text: "● běží", color: .green)
+            Pill(text: String(localized: "● running"), color: .green)
         } else {
-            Pill(text: "neběží", color: .secondary)
+            Pill(text: String(localized: "not running"), color: .secondary)
         }
     }
 }
 
-/// Výběr barvy: ikona profilu, po kliknutí paleta. Když barvu určuje pravidlo účtu (accountColors),
-/// ikona ukazuje ji a zvolená barva profilu platí jen pro jiné účty.
+/// Color picker: the profile icon, which shows the palette when clicked. When an account rule (accountColors)
+/// sets the color, the icon shows that color and the chosen profile color applies only to other accounts.
 private struct ColorChooser: View {
     let selected: String
     var effective: String? = nil
@@ -243,7 +248,7 @@ private struct ColorChooser: View {
 
     var body: some View {
         Menu {
-            Section(locked ? "Barva pro jiné účty – přihlášený účet má barvu podle pravidla domény" : "Barva profilu") {
+            Section(locked ? "Color for other accounts – the signed-in account’s color is set by a domain rule" : "Profile Color") {
                 ForEach(Palette.colors, id: \.hex) { c in
                     Button {
                         onPick(c.hex)
@@ -262,11 +267,11 @@ private struct ColorChooser: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help(locked ? "Přihlášený účet má barvu podle pravidla domény; zvolená barva platí pro jiné účty" : "Změnit barvu profilu")
+        .help(locked ? "The signed-in account’s color is set by a domain rule; the chosen color applies to other accounts" : "Change the profile color")
     }
 }
 
-// MARK: - Nový profil
+// MARK: - New profile
 
 private struct AddProfileSheet: View {
     @Binding var isPresented: Bool
@@ -286,18 +291,18 @@ private struct AddProfileSheet: View {
             HStack(spacing: 14) {
                 ColorChooser(selected: chosen, iconSize: 52) { color = $0 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Nový profil").font(.title3.weight(.semibold))
-                    Text("Barvu zvolíš kliknutím na ikonu. Uvidíš ji v liště a v nabídce Claude++; v Docku má každý profil běžnou ikonu Clauda.").font(.caption).foregroundStyle(.secondary)
+                    Text("New Profile").font(.title3.weight(.semibold))
+                    Text("Click the icon to choose a color. You’ll see it in the menu bar and the Claude++ menu; in the Dock, every profile has the regular Claude icon.").font(.caption).foregroundStyle(.secondary)
                 }
             }
 
-            TextField("Název profilu, např. Osobní", text: $name)
+            TextField("Profile name, e.g. Personal", text: $name)
                 .textFieldStyle(.roundedBorder)
                 .controlSize(.large)
 
             VStack(alignment: .leading, spacing: 6) {
-                Toggle("Vlastní konfigurace záložky Code (CLAUDE_CONFIG_DIR)", isOn: $separateCode)
-                Toggle("Po přidání otevřít a přihlásit", isOn: $loginAfter)
+                Toggle("Own Claude Code settings (CLAUDE_CONFIG_DIR)", isOn: $separateCode)
+                Toggle("Open and sign in after adding", isOn: $loginAfter)
             }
             .toggleStyle(.checkbox)
 
@@ -305,7 +310,7 @@ private struct AddProfileSheet: View {
                 if let plan {
                     VStack(alignment: .leading, spacing: 3) {
                         Label("~/Library/Application Support/\(plan.dataFolder)"
-                              + (plan.dataFolderExists ? " – složka existuje, použijí se její data" : ""),
+                              + (plan.dataFolderExists ? " – " + String(localized: "the folder exists; its data will be used") : ""),
                               systemImage: "folder")
                         if separateCode { Label("~/\(plan.codeConfigFolder)", systemImage: "terminal") }
                     }
@@ -314,7 +319,7 @@ private struct AddProfileSheet: View {
                     Label(error.localizedDescription, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.red)
                 } else {
-                    Text("Datová složka a konfigurace Code se pojmenují podle názvu.")
+                    Text("The data folder and the Claude Code settings folder are named after the profile.")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -323,9 +328,9 @@ private struct AddProfileSheet: View {
 
             HStack {
                 Spacer()
-                Button("Zrušit") { isPresented = false }
+                Button("Cancel") { isPresented = false }
                     .keyboardShortcut(.cancelAction)
-                Button("Přidat profil") { add(color: chosen) }
+                Button("Add Profile") { add(color: chosen) }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
                     .disabled(plan == nil)
@@ -348,18 +353,18 @@ private struct AddProfileSheet: View {
     }
 }
 
-// MARK: - Náhled pro kontrolu vzhledu
+// MARK: - Preview for checking the look
 
 @MainActor
 enum UIPreview {
-    /// Vykreslí okno správy profilů do PNG (světlý i tmavý vzhled) bez zobrazení na obrazovce.
+    /// Renders the Manage Profiles window to PNG (light and dark appearance) without showing it on screen.
     static func render(to dir: URL) {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
-        for (suffix, appearance) in [("svetly", NSAppearance.Name.aqua), ("tmavy", .darkAqua)] {
+        for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             let views: [(String, AnyView)] = [
-                ("sprava", AnyView(ManageView().environmentObject(ProfileStore.shared))),
-                ("novy", AnyView(AddProfileSheet(isPresented: .constant(true)).environmentObject(ProfileStore.shared))),
+                ("manage", AnyView(ManageView().environmentObject(ProfileStore.shared))),
+                ("new", AnyView(AddProfileSheet(isPresented: .constant(true)).environmentObject(ProfileStore.shared))),
             ]
             for (name, view) in views {
                 let host = NSHostingView(rootView: view)
@@ -375,7 +380,7 @@ enum UIPreview {
                 if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
                     host.cacheDisplay(in: host.bounds, to: rep)
                     try? rep.representation(using: .png, properties: [:])?
-                        .write(to: dir.appendingPathComponent("okno-\(name)-\(suffix).png"))
+                        .write(to: dir.appendingPathComponent("window-\(name)-\(suffix).png"))
                 }
             }
         }

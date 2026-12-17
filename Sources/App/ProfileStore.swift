@@ -5,8 +5,8 @@ import os
 
 let log = Logger(subsystem: "local.ClaudePlusPlus", category: "app")
 
-/// Ostatní instance ukončené kvůli přihlášení, které se mají potom znovu spustit.
-/// Ukládá se na disk, aby se neztratila ani po ukončení Claude++.
+/// Other instances quit for a sign-in that should be reopened afterward.
+/// Saved to disk so it isn't lost even if Claude++ quits.
 struct PendingLogin: Codable, Equatable {
     struct Relaunch: Codable, Equatable {
         let dataPath: String
@@ -24,55 +24,78 @@ final class ProfileStore: ObservableObject {
 
     @Published private(set) var profiles: [Profile] = []
     @Published private(set) var instances: [ClaudeControl.Instance] = []
-    /// Počet instancí Clauda, které nejde rozpoznat (dokud nějaká je, nic se nespouští).
+    /// Number of Claude instances that can't be identified (while there are any, nothing is opened).
     @Published private(set) var unreadableCount = 0
-    /// Proces Clauda, jehož okno je v popředí.
+    /// The Claude process whose window is in front.
     @Published private(set) var frontPID: pid_t?
     @Published private(set) var pendingLogin: PendingLogin?
     @Published private(set) var launchAtLogin = false
     @Published var lastError: String?
-    /// Pravidla barvy podle domény účtu (z profiles.json).
+    /// Color rules based on the account domain (from profiles.json).
     @Published private(set) var accountRules: [AccountColorRule] = []
-    /// Doména přihlášeného účtu podle id profilu (jen doména, nikdy celá adresa).
+    /// Signed-in account domain by profile id (only the domain, never the full address).
     @Published private(set) var accountDomains: [String: String] = [:]
-    /// Stažená aktualizace Clauda, která čeká, až skončí všechny instance.
+    /// Downloaded Claude update waiting for all instances to quit.
     @Published private(set) var pendingUpdate: PendingUpdate?
-    /// Probíhá „Aktualizovat Clauda“ (profily se mezitím z nabídky nespouští).
-    @Published var isUpdating = false
+    /// “Update Claude” is in progress (profiles aren't opened from the menu meanwhile).
+    @Published var isUpdating = false { didSet { writeUpdatingMarker() } }
+    /// Newer Claude++ version on GitHub (offered, never installed automatically).
+    @Published var selfUpdate: SelfRelease?
+    private var selfUpdateTimer: Timer?
 
-    /// Poškozený profiles.json se nepřepisuje a změny se odmítají, dokud ho uživatel neopraví.
+    /// A damaged profiles.json isn't overwritten, and changes are refused until the user fixes it.
     private(set) var configBroken = false
-    /// Konfigurace při tomto spuštění vznikla poprvé (nový uživatel).
+    /// The configuration was created for the first time on this launch (new user).
     private(set) var isFirstRun = false
+    static let welcomePendingKey = "welcomePending"
     private var launchingSince: [String: Date] = [:]
-    /// Čas změny profiles.json při posledním načtení/uložení (ochrana ručních úprav).
+    /// Modification time of profiles.json at the last load/save (protects manual edits).
     private var configStamp: Date?
     private var accountSignatures: [String: String] = [:]
     private var accountWork: DispatchWorkItem?
     private var observers: [NSObjectProtocol] = []
     private var updateTimer: Timer?
-    /// Instance Clauda, které byly nedávno v popředí (PID, klíč složky, do kdy platí).
+    /// Claude instances recently in front (PID, folder key, valid until).
     private var recentFronts: [(pid: pid_t, key: String, until: Date)] = []
-    /// Instance, která se ukončila, když byla v popředí (pro vrácení dopředu po jejím restartu).
+    /// Instance that quit while in front (to bring it back to front after it restarts).
     private var frontExit: (key: String, at: Date)?
-    /// Instance, které Claude sám ukončil kvůli aktualizaci (noční „idle install“, „Relaunch to update“).
-    /// Po instalaci ShipIt spustí jen výchozí profil, ostatní spustí znovu Claude++.
+    /// Instances Claude quit on its own for an update (overnight “idle install”, “Relaunch to update”).
+    /// After installing, ShipIt opens only the default profile; Claude++ reopens the others.
     private var updateQuits: [(dataPath: String, codeConfigDir: String?, at: Date)] = []
-    private var relaunchingAfterUpdate = false
+    private var relaunchingAfterUpdate = false { didSet { writeUpdatingMarker() } }
     var isRelaunchingAfterUpdate: Bool { relaunchingAfterUpdate }
+
+    /// Marker for other Claude++ processes (commands from Terminal): this one is updating Claude right now.
+    private static let updatingMarker = Paths.ownSupport.appendingPathComponent(".updating")
+
+    private func writeUpdatingMarker() {
+        if isUpdating || relaunchingAfterUpdate {
+            try? Data(String(getpid()).utf8).write(to: Self.updatingMarker, options: .atomic)
+        } else {
+            try? FileManager.default.removeItem(at: Self.updatingMarker)
+        }
+    }
+
+    /// Another running Claude++ is updating Claude (or reopening profiles after the update).
+    static var updateRunningElsewhere: Bool {
+        guard let data = SafeFile.read(updatingMarker, max: 32),
+              let pid = Int32(String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)),
+              pid != getpid(), let app = NSRunningApplication(processIdentifier: pid) else { return false }
+        return app.bundleIdentifier == Bundle.main.bundleIdentifier
+    }
     private var lastUpdateCheck = Date.distantPast
 
 
-    /// Profily, které se mají spustit, až ShipIt skončí (když „Aktualizovat Clauda“ nedočkal instalace).
+    /// Profiles to open once ShipIt finishes (when “Update Claude” didn't wait for the installation).
     func deferRelaunch(_ items: [(String, String?)]) {
         for (path, code) in items where !updateQuits.contains(where: { ClaudeControl.sameFolder($0.dataPath, path) }) {
             updateQuits.append((path, code, Date()))
         }
     }
 
-    /// Jediná cesta, jak spustit instanci mimo profily (Dokončit přihlášení, po aktualizaci): stejné kontroly
-    /// jako u profilu – nic, co běží nebo se právě spouští, žádný odkaz, nic při nerozpoznané instanci
-    /// a nic během aktualizace (pokud nespouští sama aktualizace).
+    /// The only way to open an instance outside of profiles (Finish Sign-In, after an update): the same checks
+    /// as for a profile – nothing that's running or being opened, no symlink, nothing while an instance
+    /// can't be identified, and nothing during an update (unless the update itself is opening it).
     func launchFolder(_ dataPath: String, codeConfigDir: String?, fromUpdate: Bool = false) {
         if let p = profiles.first(where: { ClaudeControl.sameFolder($0.dataPath, dataPath) }) {
             open(p, interactive: false, fromUpdate: fromUpdate)
@@ -106,14 +129,21 @@ final class ProfileStore: ObservableObject {
                 Task { @MainActor in self?.handleWorkspace(note.name, app) }
             })
         }
-        // ShipIt (aktualizace) se spouští bez události v NSWorkspace, proto i pravidelná kontrola
+        // ShipIt (the updater) starts without an NSWorkspace event, hence the periodic check too
         updateTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
             Task { @MainActor in ProfileStore.shared.refreshUpdate() }
         }
+        // new Claude++ versions: first check a minute after launch, then hourly check whether a day has passed
+        selfUpdateTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in
+            Task { @MainActor in SelfUpdate.checkIfDue() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
+            MainActor.assumeIsolated { SelfUpdate.checkIfDue() }
+        }
     }
 
-    /// Spuštění, ukončení a aktivace aplikací. Když se Claude, který byl vepředu, sám restartuje
-    /// (např. „Relaunch to update“), vrátí ho po startu dopředu – jinak by vepředu zůstal jiný profil.
+    /// App launch, quit, and activation. When the Claude that was in front restarts on its own
+    /// (e.g. “Relaunch to update”), brings it back to front after launch – otherwise another profile would stay in front.
     private func handleWorkspace(_ name: Notification.Name, _ app: NSRunningApplication?) {
         let pid = app?.processIdentifier
         if name == NSWorkspace.didTerminateApplicationNotification, let pid, !isUpdating,
@@ -143,13 +173,15 @@ final class ProfileStore: ObservableObject {
 
     func refreshUpdate() {
         lastUpdateCheck = Date()
+        // only after initialization finishes (refresh also runs from init, and the window accesses ProfileStore.shared)
+        if !isUpdating { DispatchQueue.main.async { MainActor.assumeIsolated { ClaudeNewsWindow.checkForSilentUpdate() } } }
         let update = ClaudeUpdate.pending()
         if update != pendingUpdate { pendingUpdate = update }
         relaunchAfterClaudeUpdateIfDone()
     }
 
-    /// Když ShipIt doběhl (aktualizace nainstalovaná, nebo se nepovedla), spustí znovu instance,
-    /// které se kvůli ní ukončily a samy se nevrátily. Spouští se přes stejné kontroly jako z nabídky.
+    /// When ShipIt has finished (update installed or failed), reopens the instances that quit
+    /// because of it and didn't come back on their own. Uses the same checks as opening from the menu.
     private func relaunchAfterClaudeUpdateIfDone() {
         updateQuits.removeAll { Date().timeIntervalSince($0.at) > 24 * 3600 }
         guard !updateQuits.isEmpty, !relaunchingAfterUpdate, !isUpdating, ClaudeUpdate.shipItPIDs().isEmpty else { return }
@@ -158,19 +190,19 @@ final class ProfileStore: ObservableObject {
         updateQuits = []
         Task { @MainActor in
             defer { self.relaunchingAfterUpdate = false }
-            // ShipIt musí opravdu skončit (ne jen chvilková mezera při restartu přes launchd)
+            // ShipIt must really be finished (not just a brief gap while launchd restarts it)
             guard await ClaudeUpdate.shipItFinished() else { self.deferRelaunch(items.map { ($0.dataPath, $0.codeConfigDir) }); return }
-            try? await Task.sleep(nanoseconds: 5_000_000_000)      // výchozí profil spuštěný ShipItem se zaregistruje
+            try? await Task.sleep(nanoseconds: 5_000_000_000)      // let the default profile opened by ShipIt register
             for item in items {
-                guard !self.isUpdating else { return }             // uživatel mezitím spustil Aktualizovat Clauda
-                for _ in 0..<60 where self.unreadableCount > 0 {    // končící procesy chvíli nejde přečíst
+                guard !self.isUpdating else { return }             // the user started Update Claude meanwhile
+                for _ in 0..<60 where self.unreadableCount > 0 {    // quitting processes are briefly unreadable
                     try? await Task.sleep(nanoseconds: 500_000_000)
                     self.refresh()
                 }
                 self.refresh()
                 guard !self.instances.contains(where: { ClaudeControl.sameFolder($0.dataPath, item.dataPath) }) else { continue }
                 if ClaudeControl.sameFolder(item.dataPath, ClaudeControl.defaultDataPath) {
-                    // výchozí profil spouští po instalaci ShipIt sám; dát mu čas, ať nevzniknou dva
+                    // ShipIt opens the default profile itself after installing; give it time to avoid two instances
                     try? await Task.sleep(nanoseconds: 25_000_000_000)
                     self.refresh()
                     if self.instances.contains(where: { ClaudeControl.sameFolder($0.dataPath, item.dataPath) }) { continue }
@@ -182,12 +214,14 @@ final class ProfileStore: ObservableObject {
         }
     }
 
-    // MARK: - Konfigurace (JSON)
+    // MARK: - Configuration (JSON)
 
     func load() {
         let fm = FileManager.default
         guard fm.fileExists(atPath: Paths.configFile.path) else {
             isFirstRun = true
+            // also when a Terminal command creates the file: the app welcomes the user when it first starts
+            UserDefaults.standard.set(true, forKey: Self.welcomePendingKey)
             profiles = [.makeDefault()]
             accountRules = []
             configBroken = false
@@ -214,14 +248,14 @@ final class ProfileStore: ObservableObject {
             lastError = nil
             if changed { save() }
         } catch {
-            breakConfig("Soubor nejde přečíst (\(error.localizedDescription)).")
+            breakConfig(String(localized: "The file can’t be read (\(error.localizedDescription))."))
         }
     }
 
     private func breakConfig(_ reason: String) {
         configBroken = true
         if !profiles.contains(where: \.isDefault) { profiles = [.makeDefault()] }
-        lastError = "Oprav profiles.json a ve Správě profilů zvol Další → Znovu načíst. Do té doby nejdou profily měnit. Chyba: \(reason)"
+        lastError = String(localized: "Fix profiles.json, then choose More → Reload Configuration in Manage Profiles. Until then, profiles can’t be changed. Error: \(reason)")
         log.error("Config broken: \(reason, privacy: .public)")
     }
 
@@ -231,15 +265,64 @@ final class ProfileStore: ObservableObject {
         refresh()
     }
 
+    private var configWatcher: DispatchSourceFileSystemObject?
+
+    /// Watches the configuration folder: when someone else changes profiles.json (`ClaudePlusPlus --add-profile` …
+    /// commands, an agent, a manual edit), the running Claude++ reloads it right away. As always, an invalid file
+    /// isn't overwritten and is reported.
+    func startConfigWatcher() {
+        guard configWatcher == nil else { return }
+        try? FileManager.default.createDirectory(at: Paths.ownSupport, withIntermediateDirectories: true)
+        let fd = Darwin.open(Paths.ownSupport.path, O_EVTONLY)
+        guard fd >= 0 else { return }
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
+        source.setEventHandler {
+            MainActor.assumeIsolated {
+                let store = ProfileStore.shared
+                guard let now = Self.configModified(), now != store.configStamp else { return }
+                log.notice("profiles.json changed outside Claude++, reloading")
+                store.reload()
+            }
+        }
+        source.setCancelHandler { close(fd) }
+        source.resume()
+        configWatcher = source
+    }
+
+    /// Domain-based color rule (adds it or replaces the rule with the same name).
+    func setAccountRule(label: String, domains: [String], color: String) throws {
+        try ensureWritable()
+        let rule = AccountColorRule(label: label.trimmingCharacters(in: .whitespaces),
+                                    domains: domains.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty },
+                                    color: color.uppercased())
+        guard !rule.label.isEmpty else { throw AppError(String(localized: "The rule must have a name.")) }
+        var rules = accountRules.filter { ClaudeControl.folded($0.label) != ClaudeControl.folded(rule.label) }
+        rules.append(rule)
+        let problems = Validation.problems(in: ProfilesFile(profiles: profiles, accountColors: rules))
+        guard problems.isEmpty else { throw AppError(problems.joined(separator: " ")) }
+        accountRules = rules
+        save()
+        accountSignatures = [:]
+        refresh()
+    }
+
+    func removeAccountRule(label: String) throws {
+        try ensureWritable()
+        let rules = accountRules.filter { ClaudeControl.folded($0.label) != ClaudeControl.folded(label) }
+        guard rules.count != accountRules.count else { throw AppError(String(localized: "Rule “\(label)” doesn’t exist.")) }
+        accountRules = rules
+        save()
+    }
+
     private static func configModified() -> Date? {
         (try? Paths.configFile.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
     }
 
     private func ensureWritable() throws {
         if let stamp = configStamp, let now = Self.configModified(), now > stamp {
-            throw AppError("profiles.json se mezitím změnil ručně. Aby se úprava nepřepsala, zvol ve Správě profilů Další → Znovu načíst a pak to zkus znovu.")
+            throw AppError(String(localized: "profiles.json was changed manually in the meantime. To avoid overwriting those changes, choose More → Reload Configuration in Manage Profiles, then try again."))
         }
-        if configBroken { throw AppError("Konfigurace je chybná, proto změny neukládám. Oprav \(Paths.tilde(Paths.configFile.path)) a zvol Znovu načíst.") }
+        if configBroken { throw AppError(String(localized: "The configuration is invalid, so changes aren’t saved. Fix \(Paths.tilde(Paths.configFile.path)) and choose Reload Configuration.")) }
     }
 
     private func save() {
@@ -252,11 +335,11 @@ final class ProfileStore: ObservableObject {
                 .write(to: Paths.configFile, options: .atomic)
             configStamp = Self.configModified()
         } catch {
-            report("Konfiguraci nejde uložit: \(error.localizedDescription)")
+            report(String(localized: "The configuration can’t be saved: \(error.localizedDescription)"))
         }
     }
 
-    // MARK: - Stav instancí
+    // MARK: - Instance state
 
     func refresh() {
         let scan = ClaudeControl.scan()
@@ -295,14 +378,14 @@ final class ProfileStore: ObservableObject {
         profiles.first { ClaudeControl.sameFolder($0.dataPath, path) }?.name ?? Paths.tilde(path)
     }
 
-    /// Běžící instance, které nepatří žádnému profilu (např. spuštěné ručně s jinou složkou).
+    /// Running instances that don't belong to any profile (e.g. opened manually with another folder).
     var otherInstances: [ClaudeControl.Instance] {
         instances.filter { inst in !profiles.contains { ClaudeControl.sameFolder($0.dataPath, inst.dataPath) } }
     }
 
-    // MARK: - Účty a barvy
+    // MARK: - Accounts and colors
 
-    /// Zjištění domén účtů na pozadí (čte soubory Clauda), jen u profilů, kde se data změnila.
+    /// Detects account domains in the background (reads Claude's files), only for profiles whose data changed.
     private func scheduleAccountUpdate() {
         accountWork?.cancel()
         let items = profiles.map { (id: $0.id, data: $0.dataPath, code: $0.codeConfigPath, isDefault: $0.isDefault) }
@@ -343,17 +426,17 @@ final class ProfileStore: ObservableObject {
         return accountRules.first { $0.matches(d) }
     }
 
-    /// Barva profilu: pravidlo podle domény účtu má přednost před barvou zvolenou u profilu.
+    /// Profile color: a rule based on the account domain takes precedence over the color chosen for the profile.
     func effectiveColorHex(_ p: Profile) -> String { accountRule(for: p)?.color ?? p.color }
     func effectiveColor(_ p: Profile) -> NSColor { NSColor(hex: effectiveColorHex(p)) ?? p.nsColor }
 
-    // MARK: - Otevření profilu
+    // MARK: - Opening a profile
 
-    /// Běží-li profil, přenese jeho okno do popředí; jinak ho spustí.
-    /// Nespouští nic, dokud nejde bezpečně ověřit, že profil neběží.
+    /// If the profile is running, brings its window to front; otherwise opens it.
+    /// Opens nothing until it can safely verify that the profile isn't running.
     func open(_ p: Profile, interactive: Bool = true, fromUpdate: Bool = false) {
         if isUpdating && !fromUpdate {
-            refuse("Probíhá aktualizace Clauda. Profily se po ní spustí samy.", interactive)
+            refuse(String(localized: "Claude is being updated. Profiles will reopen on their own afterward."), interactive)
             return
         }
         refresh()
@@ -363,28 +446,28 @@ final class ProfileStore: ObservableObject {
             return
         }
         if unreadableCount > 0 {
-            refuse("Některou běžící instanci Clauda nejde rozpoznat, proto profil „\(p.name)“ pro jistotu nespouštím. Zkus to za chvíli znovu.", interactive)
+            refuse(String(localized: "A running Claude instance can’t be identified, so to be safe, profile “\(p.name)” won’t be opened. Try again in a moment."), interactive)
             return
         }
         if !p.isDefault {
             if ClaudeControl.isSymlink(p.dataPath) {
-                refuse("Datová složka profilu „\(p.name)“ je symbolický odkaz. Z bezpečnostních důvodů ji nepoužiju.", interactive)
+                refuse(String(localized: "The data folder of profile “\(p.name)” is a symbolic link. For security reasons, it won’t be used."), interactive)
                 return
             }
             if ClaudeControl.sameFolder(p.dataPath, ClaudeControl.defaultDataPath)
                 || profiles.contains(where: { $0.id != p.id && ClaudeControl.sameFolder($0.dataPath, p.dataPath) }) {
-                refuse("Datová složka profilu „\(p.name)“ je stejná jako u jiného profilu. Nespouštím.", interactive)
+                refuse(String(localized: "Profile “\(p.name)” has the same data folder as another profile. Not opening it."), interactive)
                 return
             }
         }
         let key = ClaudeControl.folded(p.dataPath)
         if let since = launchingSince[key], Date().timeIntervalSince(since) < 20 {
-            refuse("Profil „\(p.name)“ se právě spouští, chvíli počkej.", interactive)
+            refuse(String(localized: "Profile “\(p.name)” is already opening. Wait a moment."), interactive)
             return
         }
         launchingSince[key] = Date()
         if let code = p.codeConfigPath {
-            // poprvé (složka ještě neexistuje) ji založí i s odkazem na globální CLAUDE.md
+            // the first time (folder doesn't exist yet), creates it with a link to the global CLAUDE.md
             prepareCodeConfig(p, linkClaudeMd: !FileManager.default.fileExists(atPath: code))
         }
         log.notice("Launching profile \(p.name, privacy: .public)")
@@ -393,7 +476,7 @@ final class ProfileStore: ObservableObject {
             Task { @MainActor in
                 if error != nil || app?.isTerminated == true { self?.launchingSince[key] = nil }
                 if let error {
-                    self?.refuse("Profil „\(p.name)“ se nepodařilo spustit: \(error.localizedDescription)", interactive)
+                    self?.refuse(String(localized: "Profile “\(p.name)” couldn’t be opened: \(error.localizedDescription)"), interactive)
                 }
                 self?.refresh()
             }
@@ -404,14 +487,14 @@ final class ProfileStore: ObservableObject {
         ClaudeControl.bringToFront(inst.app)
     }
 
-    // MARK: - Správa profilů
+    // MARK: - Managing profiles
 
     func validateName(_ raw: String, excluding id: String?) throws -> String {
         if let e = Validation.nameError(raw) { throw AppError(e) }
         let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !profiles.contains(where: {
             $0.id != id && ClaudeControl.folded($0.name) == ClaudeControl.folded(name)
-        }) else { throw AppError("Profil „\(name)“ už existuje.") }
+        }) else { throw AppError(String(localized: "Profile “\(name)” already exists.")) }
         return name
     }
 
@@ -429,7 +512,7 @@ final class ProfileStore: ObservableObject {
         var folder = "Claude-\(slug)"
         var k = 2
         func foreignCodeFolder(_ f: String) -> Bool {
-            // ~/.claude-<x> existuje, ale ~/Library/Application Support/Claude-<x> ne: patří jinému nástroji
+            // ~/.claude-<x> exists but ~/Library/Application Support/Claude-<x> doesn't: it belongs to another tool
             let code = Paths.home.appendingPathComponent(Self.codeFolder(forDataFolder: f)).path
             let data = Paths.appSupport.appendingPathComponent(f).path
             return ClaudeControl.isSymlink(code)
@@ -443,7 +526,7 @@ final class ProfileStore: ObservableObject {
         }
         let path = Paths.appSupport.appendingPathComponent(folder).path
         if ClaudeControl.isSymlink(path) || ClaudeControl.sameFolder(path, ClaudeControl.defaultDataPath) {
-            throw AppError("~/Library/Application Support/\(folder) je symbolický odkaz nebo výchozí složka Clauda. Zvol jiný název.")
+            throw AppError(String(localized: "~/Library/Application Support/\(folder) is a symbolic link or Claude’s default folder. Choose a different name."))
         }
         return NewProfilePlan(name: n, dataFolder: folder, codeConfigFolder: Self.codeFolder(forDataFolder: folder),
                               dataFolderExists: FileManager.default.fileExists(atPath: path))
@@ -483,7 +566,7 @@ final class ProfileStore: ObservableObject {
         save()
     }
 
-    /// Zapne/vypne vlastní CLAUDE_CONFIG_DIR. Projeví se při příštím spuštění profilu.
+    /// Turns the profile's own CLAUDE_CONFIG_DIR on/off. Takes effect the next time the profile opens.
     func setSeparateCode(_ id: String, _ on: Bool) throws {
         try ensureWritable()
         guard let i = profiles.firstIndex(where: { $0.id == id }), !profiles[i].isDefault,
@@ -493,43 +576,43 @@ final class ProfileStore: ObservableObject {
         if on { prepareCodeConfig(profiles[i], linkClaudeMd: true) }
     }
 
-    /// Složky, které „Odebrat a smazat data“ přesune do Koše. Ověří, že jde jen o vlastní složky profilu.
+    /// Folders that “Remove and Delete Data” moves to the Trash. Verifies they're only the profile's own folders.
     func trashTargets(for p: Profile) throws -> [URL] {
         guard !p.isDefault, let folder = p.dataFolder, Validation.isValidDataFolder(folder) else {
-            throw AppError("Neplatná datová složka profilu, nic nemažu.")
+            throw AppError(String(localized: "Invalid profile data folder; nothing was deleted."))
         }
         var targets: [URL] = []
         let data = Paths.appSupport.appendingPathComponent(folder, isDirectory: true)
         guard data.deletingLastPathComponent().standardizedFileURL == Paths.appSupport.standardizedFileURL,
               !ClaudeControl.sameFolder(data.path, ClaudeControl.defaultDataPath) else {
-            throw AppError("Datová složka profilu je mimo očekávané místo, nic nemažu.")
+            throw AppError(String(localized: "The profile data folder is outside the expected location; nothing was deleted."))
         }
         targets.append(data)
         if let code = p.codeConfigFolder {
             let url = Paths.home.appendingPathComponent(code, isDirectory: true)
             guard Validation.isValidCodeFolder(code),
                   !ClaudeControl.sameFolder(url.path, Paths.defaultCodeConfig.path) else {
-                throw AppError("Složka konfigurace Code je mimo očekávané místo, nic nemažu.")
+                throw AppError(String(localized: "The Claude Code settings folder is outside the expected location; nothing was deleted."))
             }
             targets.append(url)
         }
         return targets.filter { FileManager.default.fileExists(atPath: $0.path) || ClaudeControl.isSymlink($0.path) }
     }
 
-    /// Odebere profil. Data přesune do Koše jen při `deleteData` a jen ty složky, které uživatel potvrdil.
+    /// Removes a profile. Moves data to the Trash only with `deleteData`, and only the folders the user confirmed.
     func remove(_ id: String, deleteData: Bool, confirmed: [URL]) throws {
         try ensureWritable()
         guard let p = profile(id: id), !p.isDefault else { return }
         refresh()
-        if isRunning(p) { throw AppError("Profil „\(p.name)“ běží. Nejdřív ho ukonči (⌘Q v jeho okně).") }
+        if isRunning(p) { throw AppError(String(localized: "Profile “\(p.name)” is running. Quit it first (⌘Q in its window).")) }
         if deleteData, unreadableCount > 0 {
-            throw AppError("Některou běžící instanci Clauda nejde rozpoznat (mohla by používat tato data), proto nic nemažu.")
+            throw AppError(String(localized: "A running Claude instance can’t be identified (it might be using this data), so nothing was deleted."))
         }
         var failures: [String] = []
         if deleteData {
             let targets = try trashTargets(for: p)
             guard targets.map(\.path) == confirmed.map(\.path) else {
-                throw AppError("Profil se mezitím změnil, nic jsem nesmazal. Zkus to znovu.")
+                throw AppError(String(localized: "The profile changed in the meantime; nothing was deleted. Try again."))
             }
             for url in targets {
                 do {
@@ -544,19 +627,20 @@ final class ProfileStore: ObservableObject {
         save()
         refresh()
         if !failures.isEmpty {
-            throw AppError("Profil je odebraný, ale tyto složky se nepodařilo přesunout do Koše:\n" + failures.joined(separator: "\n"))
+            let list = failures.joined(separator: "\n")
+            throw AppError(String(localized: "The profile was removed, but these folders couldn’t be moved to the Trash:\n\(list)"))
         }
     }
 
-    /// Založí složku pro CLAUDE_CONFIG_DIR. Při zakládání profilu do ní nasměruje odkaz
-    /// na ~/.claude/CLAUDE.md, projects a skills (stejné instrukce, paměť projektů a skilly).
+    /// Creates the folder for CLAUDE_CONFIG_DIR. When creating a profile, adds links in it
+    /// to ~/.claude/CLAUDE.md, projects, and skills (same instructions, project memory, and skills).
     func prepareCodeConfig(_ p: Profile, linkClaudeMd: Bool) {
         guard let path = p.codeConfigPath, !ClaudeControl.isSymlink(path) else { return }
         let fm = FileManager.default
         let dir = URL(fileURLWithPath: path, isDirectory: true)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         guard linkClaudeMd else { return }
-        // sdílené s výchozím ~/.claude: osobní instrukce, paměť a historie projektů, skilly
+        // shared with the default ~/.claude: personal instructions, project memory and history, skills
         for name in ["CLAUDE.md", "projects", "skills"] {
             let source = Paths.defaultCodeConfig.appendingPathComponent(name)
             let link = dir.appendingPathComponent(name)
@@ -567,7 +651,7 @@ final class ProfileStore: ObservableObject {
         }
     }
 
-    // MARK: - Přihlášení s dočasným ukončením ostatních instancí
+    // MARK: - Sign-in with other instances temporarily quit
 
     func addPendingLogin(profile p: Profile, relaunch: [PendingLogin.Relaunch]) {
         var pending = pendingLogin ?? PendingLogin(profileID: p.id, profileName: p.name, relaunch: [])
@@ -601,22 +685,23 @@ final class ProfileStore: ObservableObject {
         }
     }
 
-    // MARK: - Spouštění po přihlášení
+    // MARK: - Open at Login
 
     func setLaunchAtLogin(_ on: Bool) {
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             clearError()
         } catch {
-            report("Spouštění po přihlášení nejde \(on ? "zapnout" : "vypnout"): \(error.localizedDescription)")
+            report(on ? String(localized: "Open at Login can’t be turned on: \(error.localizedDescription)")
+                      : String(localized: "Open at Login can’t be turned off: \(error.localizedDescription)"))
         }
         launchAtLogin = SMAppService.mainApp.status == .enabled
     }
 
-    // MARK: - Úklid po starší verzi
+    // MARK: - Cleanup after an older version
 
-    /// Starší verze vytvářela spouštěče „Claude <Název>.app“ v ~/Applications. Přesune je do Koše
-    /// (jen ty se značkou Claude++ a identifikátorem spouštěče, nic jiného).
+    /// Older versions created “Claude <Name>.app” launchers in ~/Applications. Moves them to the Trash
+    /// (only those with the Claude++ marker and launcher identifier, nothing else).
     func removeLegacyLaunchers() {
         let fm = FileManager.default
         let items = (try? fm.contentsOfDirectory(at: Paths.userApplications, includingPropertiesForKeys: nil)) ?? []
@@ -633,15 +718,20 @@ final class ProfileStore: ObservableObject {
         }
     }
 
-    // MARK: - Adresa claudeplusplus://open?id=…
+    // MARK: - claudeplusplus://open?id=… URL
 
-    /// Jediná podporovaná adresa: přenese do popředí nebo spustí profil podle přesného id.
-    /// Nic jiného (nastavení, mazání, přihlašování) zvenku spustit nejde.
-    func handle(url: URL) {
+    /// The only supported URL: brings to front or opens a profile by its exact id.
+    /// Nothing else (settings, deleting, signing in) can be triggered from outside.
+    func handle(url: URL, received: Date = Date()) {
+        // a message is open (e.g. the welcome after installing): open the profile once it is closed, if that is soon
+        if NSApp.modalWindow != nil, url.scheme == "claudeplusplus", Date().timeIntervalSince(received) < 25 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.handle(url: url, received: received) }
+            return
+        }
         guard url.scheme == "claudeplusplus", url.host == "open", NSApp.modalWindow == nil,
               let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "id" })?.value,
               let p = profile(id: id) else {
-            // macOS aplikaci kvůli adrese aktivoval; neplatnou adresu ignorujeme a vrátíme zaměření
+            // macOS activated the app for the URL; ignore an invalid URL and give focus back
             if NSApp.modalWindow == nil, !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeKey }) { NSApp.hide(nil) }
             log.notice("Ignored URL \(url.absoluteString, privacy: .private)")
             return
@@ -649,13 +739,13 @@ final class ProfileStore: ObservableObject {
         open(p)
     }
 
-    /// Chybu z akce, kterou uživatel právě spustil, ukáže i v dialogu (nabídka už je zavřená).
+    /// Also shows the error from an action the user just started in a dialog (the menu is already closed).
     private func refuse(_ message: String, _ interactive: Bool) {
         report(message)
-        if interactive { Alerts.info("Profil nejde otevřít", message, style: .warning) }
+        if interactive { Alerts.info(String(localized: "The profile can’t be opened"), message, style: .warning) }
     }
 
-    /// Smaže hlášku po úspěšné akci; chybu konfigurace nechá, dokud není opravená.
+    /// Clears the message after a successful action; keeps a configuration error until it's fixed.
     func clearError() {
         if !configBroken { lastError = nil }
     }

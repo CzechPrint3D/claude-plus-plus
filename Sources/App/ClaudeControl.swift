@@ -1,16 +1,16 @@
 import AppKit
 import CoreServices
 
-/// Hledání, aktivace a spouštění instancí Claude Desktop.
+/// Finding, activating and launching Claude Desktop instances.
 ///
-/// Claude.app se nijak nemění: každá instance je originální Claude spuštěný přes
-/// LaunchServices s parametrem `--user-data-dir` (výchozí profil bez parametru).
+/// Claude.app is never modified: each instance is the original Claude launched via
+/// LaunchServices with the `--user-data-dir` argument (the default profile without it).
 enum ClaudeControl {
     static let bundleID = "com.anthropic.claudefordesktop"
 
     static var home: String { FileManager.default.homeDirectoryForCurrentUser.path }
 
-    /// Datová složka výchozího Clauda. Claude++ ji nikdy nemění.
+    /// The default Claude's data folder. Claude++ never modifies it.
     static var defaultDataPath: String { normalize(home + "/Library/Application Support/Claude") }
 
     static var appURL: URL? {
@@ -22,16 +22,16 @@ enum ClaudeControl {
         return exe.resolvingSymlinksInPath().path
     }
 
-    // MARK: - Cesty a identita složek
+    // MARK: - Paths and folder identity
 
-    /// Sjednocený zápis absolutní cesty (bez „..“ a lomítka na konci). Nerozbaluje „~“.
+    /// Normalized absolute path (no "..", no trailing slash). Doesn't expand "~".
     static func normalize(_ path: String) -> String {
         var p = URL(fileURLWithPath: path).standardizedFileURL.path
         while p.count > 1 && p.hasSuffix("/") { p.removeLast() }
         return p
     }
 
-    /// Pro porovnání cest, které ještě neexistují: bez ohledu na velikost písmen a tvar Unicode (APFS).
+    /// For comparing paths that don't exist yet: ignoring case and Unicode normalization form (APFS).
     static func folded(_ s: String) -> String {
         s.precomposedStringWithCanonicalMapping.lowercased()
     }
@@ -41,7 +41,7 @@ enum ClaudeControl {
         let inode: UInt64
     }
 
-    /// Identita složky (zařízení + inode) po rozbalení symbolických odkazů; `nil`, když neexistuje.
+    /// Folder identity (device + inode) after resolving symbolic links; `nil` when it doesn't exist.
     static func identity(of path: String) -> FolderID? {
         var st = stat()
         guard stat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else { return nil }
@@ -53,20 +53,20 @@ enum ClaudeControl {
         return lstat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFLNK
     }
 
-    /// Jde o tutéž složku? Podle identity; když některá ještě neexistuje, podle cesty.
+    /// Is it the same folder? By identity; when one of them doesn't exist yet, by path.
     static func sameFolder(_ a: String, _ b: String) -> Bool {
         if let ia = identity(of: a), let ib = identity(of: b) { return ia == ib }
         return folded(normalize(a)) == folded(normalize(b))
     }
 
-    // MARK: - Argumenty a prostředí běžícího procesu
+    // MARK: - Arguments and environment of a running process
 
     struct ProcessSnapshot {
         let arguments: [String]
         let environment: [String: String]
     }
 
-    /// Přečte argv a prostředí procesu stejného uživatele (sysctl KERN_PROCARGS2).
+    /// Reads argv and the environment of a process owned by the same user (sysctl KERN_PROCARGS2).
     static func snapshot(of pid: pid_t) -> ProcessSnapshot? {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
@@ -77,8 +77,8 @@ enum ClaudeControl {
         let argc = Int(buffer.withUnsafeBytes { $0.load(as: Int32.self) })
         guard argc > 0 else { return nil }
         var i = MemoryLayout<Int32>.size
-        while i < size && buffer[i] != 0 { i += 1 }   // cesta ke spustitelnému souboru
-        while i < size && buffer[i] == 0 { i += 1 }   // zarovnání
+        while i < size && buffer[i] != 0 { i += 1 }   // path to the executable
+        while i < size && buffer[i] == 0 { i += 1 }   // padding
 
         func nextString() -> String {
             let start = i
@@ -101,9 +101,9 @@ enum ClaudeControl {
         return ProcessSnapshot(arguments: args, environment: env)
     }
 
-    /// Datová složka podle argumentů stejně jako v Chromiu: `--user-data-dir=` i `-user-data-dir=`,
-    /// platí poslední výskyt, za `--` už nic. Tvar s mezerou Chromium nebere. Bez parametru = výchozí profil.
-    /// `nil` = cestu nejde bezpečně určit (relativní nebo s „.“/„..“); taková instance se bere jako nerozpoznaná.
+    /// Data folder from the arguments, the same way Chromium does it: both `--user-data-dir=` and `-user-data-dir=`,
+    /// the last occurrence wins, nothing after `--`. Chromium doesn't accept the form with a space. No argument = default profile.
+    /// `nil` = the path can't be determined safely (relative or with "."/".."); such an instance is treated as unidentified.
     static func userDataPath(from args: [String]) -> String? {
         var found: String?
         for a in args.dropFirst() {
@@ -118,7 +118,7 @@ enum ClaudeControl {
         return normalize(found)
     }
 
-    // MARK: - Běžící instance
+    // MARK: - Running instances
 
     struct Instance {
         let app: NSRunningApplication
@@ -129,7 +129,7 @@ enum ClaudeControl {
 
     struct Scan {
         var instances: [Instance] = []
-        /// Instance Clauda, jejichž argumenty nejde přečíst. Dokud existují, nic se nespouští.
+        /// Claude instances whose arguments can't be read. While any exist, nothing is launched.
         var unreadable: [NSRunningApplication] = []
     }
 
@@ -154,18 +154,34 @@ enum ClaudeControl {
         return result
     }
 
-    // MARK: - Aktivace a spuštění
+    // MARK: - Activation and launch
 
-    /// Přenese běžící instanci do popředí stejně jako klik na ikonu v Docku:
-    /// aktivuje ji a pošle jí událost „reopen“, aby se ukázalo i zavřené nebo skryté okno.
+    /// Brings a running instance to the front just like clicking its Dock icon:
+    /// activates it and sends it a "reopen" event so that even a closed or hidden window appears.
     ///
-    /// Instanci, která už běží, nikdy nespouštěj znovu: Claude dvě instance nad stejnou
-    /// datovou složkou neblokuje a hrozilo by poškození dat.
+    /// Never launch an instance that's already running again: Claude doesn't prevent two instances on the same
+    /// data folder, and data could get corrupted.
     static func bringToFront(_ app: NSRunningApplication) {
         app.unhide()
         app.activate(options: [.activateAllWindows])
         let pid = app.processIdentifier
         DispatchQueue.global(qos: .userInitiated).async { sendReopen(to: pid) }
+    }
+
+    /// Sends a claude:// link to this one process only (an Apple event to its pid, not through macOS's link handling,
+    /// which would pick any of the running instances) and brings it to front.
+    static func open(link: String, in app: NSRunningApplication) {
+        guard link.hasPrefix("claude://"), isClaude(app), !app.isTerminated else { return }
+        let pid = app.processIdentifier
+        DispatchQueue.global(qos: .userInitiated).async {
+            let event = NSAppleEventDescriptor(eventClass: AEEventClass(kInternetEventClass), eventID: AEEventID(kAEGetURL),
+                                               targetDescriptor: NSAppleEventDescriptor(processIdentifier: pid),
+                                               returnID: AEReturnID(kAutoGenerateReturnID),
+                                               transactionID: AETransactionID(kAnyTransactionID))
+            event.setParam(NSAppleEventDescriptor(string: link), forKeyword: AEKeyword(keyDirectObject))
+            _ = try? event.sendEvent(options: [.noReply], timeout: 3)
+            DispatchQueue.main.async { app.activate() }
+        }
     }
 
     static func sendReopen(to pid: pid_t) {
@@ -179,11 +195,11 @@ enum ClaudeControl {
     }
 
     struct LaunchError: LocalizedError {
-        var errorDescription: String? { "Aplikace Claude nebyla nalezena (\(ClaudeControl.bundleID))." }
+        var errorDescription: String? { String(localized: "The Claude app wasn't found (\(ClaudeControl.bundleID)).") }
     }
 
-    /// Spustí novou instanci Clauda. `dataPath == nil` znamená výchozí profil (bez parametru).
-    /// Volající musí předem ověřit, že instance pro danou složku neběží.
+    /// Launches a new Claude instance. `dataPath == nil` means the default profile (no argument).
+    /// The caller must check beforehand that no instance is running for that folder.
     static func launch(dataPath: String?, codeConfigDir: String?,
                        completion: @escaping (NSRunningApplication?, Error?) -> Void) {
         guard let url = appURL else { completion(nil, LaunchError()); return }

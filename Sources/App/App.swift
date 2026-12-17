@@ -7,33 +7,86 @@ enum Entry {
     static func main() {
         sanitizeEnvironment()
         let args = CommandLine.arguments
-        // build.sh: vykreslí ikonu aplikace a skončí
+        // commands and checks always answer in English (for agents and scripts), whatever the app's language
+        if args.dropFirst().contains(where: { $0.hasPrefix("--") && $0 != "--render-update-preview" && $0 != "--render-ui-preview" }) {
+            UserDefaults.standard.setVolatileDomain(["AppleLanguages": ["en"]], forName: UserDefaults.argumentDomain)
+        }
+        // an unknown option is an error, never a reason to start the app
+        let known = MainActor.assumeIsolated { CLI.knownOptions }
+        if let unknown = args.dropFirst().first(where: { $0.hasPrefix("--") && !known.contains($0) }) {
+            FileHandle.standardError.write(Data("Error: unknown option \(unknown). See --help.\n".utf8))
+            exit(2)
+        }
+        // build.sh: draws the app icon and exits
         if let i = args.firstIndex(of: "--render-app-icon"), i + 1 < args.count {
             let ok = MainActor.assumeIsolated { Icons.writeAppIcon(to: URL(fileURLWithPath: args[i + 1])) }
             exit(ok ? 0 : 1)
         }
-        // kontrola vzhledu: náhledy ikon do zadané složky
+        // design check: icon previews into the given folder
         if let i = args.firstIndex(of: "--render-previews"), i + 1 < args.count {
             MainActor.assumeIsolated {
                 Icons.writePreviews(to: URL(fileURLWithPath: args[i + 1]),
-                                    profiles: [("oranzova", Palette.brandOrange), ("modra", "#3B82F6")])
+                                    profiles: [("orange", Palette.brandOrange), ("blue", "#3B82F6")])
             }
             exit(0)
         }
-        // kontrola z Terminálu: čekající aktualizace Clauda a běžící instance (bez úprav čehokoli)
+        // check from Terminal: waiting Claude update and running instances (changes nothing)
         if args.contains("--diagnose") {
             MainActor.assumeIsolated {
                 let scan = ClaudeControl.scan()
-                print("Claude nainstalovaný: \(ClaudeUpdate.installedVersion() ?? "?")")
+                print("Claude installed: \(ClaudeUpdate.installedVersion() ?? "?")")
                 print("ShipIt: \(ClaudeUpdate.shipItPIDs())")
-                print("Čekající aktualizace: \(ClaudeUpdate.pending().map { "\($0.installed) → \($0.version)\($0.ready ? "" : " (balíček chybí, Claude ho stáhne znovu)")" } ?? "žádná")")
-                let f = DateFormatter(); f.dateFormat = "d. M. HH:mm:ss"
-                print("Ukončení kvůli aktualizaci (log Clauda): \(ClaudeUpdate.quitForUpdateTimes().suffix(4).map { f.string(from: $0) })")
+                print("Waiting update: \(ClaudeUpdate.pending().map { "\($0.installed) → \($0.version)\($0.ready ? "" : " (package missing, Claude downloads it again)")" } ?? "none")")
+                let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+                print("Quit for an update (Claude log): \(ClaudeUpdate.quitForUpdateTimes().suffix(4).map { f.string(from: $0) })")
                 for inst in scan.instances { print("instance pid \(inst.pid): \(Paths.tilde(inst.dataPath))") }
-                print("nerozpoznané: \(scan.unreadable.count)")
+                print("unrecognized: \(scan.unreadable.count)")
             }
             exit(0)
         }
+        // check from Terminal: latest Claude++ on GitHub (optionally against a given version)
+        if let i = args.firstIndex(of: "--check-self-update") {
+            let current = i + 1 < args.count && !args[i + 1].hasPrefix("--") ? args[i + 1] : MainActor.assumeIsolated { SelfUpdate.currentVersion }
+            let done = DispatchSemaphore(value: 0)
+            nonisolated(unsafe) var failed = false
+            Task.detached {
+                do {
+                    let r = try await SelfUpdate.fetchLatest(userAgentVersion: current)
+                    print("GitHub: \(r.version) (\(r.dmg.lastPathComponent), \(r.size) B, sha256 \(r.sha256.prefix(12))…)")
+                    print("offer against \(current): \(SelfUpdate.isNewer(r.version, than: current) ? "yes" : "no")")
+                    if let j = args.firstIndex(of: "--download"), j + 1 < args.count {
+                        let f = try await SelfUpdate.downloadVerified(r, to: URL(fileURLWithPath: args[j + 1]), userAgentVersion: current)
+                        print("downloaded and verified: \(f.path)")
+                    }
+                } catch { print("error: \(error.localizedDescription)"); failed = true }
+                done.signal()
+            }
+            done.wait()
+            exit(failed ? 1 : 0)
+        }
+        // check from Terminal: Claude Desktop news from claude.com (optionally since YYYY-MM-DD)
+        if let i = args.firstIndex(of: "--claude-changelog") {
+            let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.timeZone = TimeZone(identifier: "UTC")
+            let since = i + 1 < args.count ? f.date(from: args[i + 1]) : nil
+            let done = DispatchSemaphore(value: 0)
+            nonisolated(unsafe) var failed = false
+            Task.detached {
+                do {
+                    let all = try await ClaudeChangelog.fetch(userAgentVersion: "cli")
+                    print("Desktop entries: \(all.count)")
+                    for e in ClaudeChangelog.since(since, in: all) { print("\(f.string(from: e.date))  \(e.title)  \(e.url.absoluteString)") }
+                } catch { print("error: \(error.localizedDescription)"); failed = true }
+                done.signal()
+            }
+            done.wait()
+            exit(failed ? 1 : 0)
+        }
+        if let i = args.firstIndex(of: "--render-update-preview"), i + 1 < args.count {
+            MainActor.assumeIsolated { UpdatePreview.render(to: URL(fileURLWithPath: args[i + 1])) }
+            exit(0)
+        }
+        // setup commands (for agents and Terminal): ClaudePlusPlus --help
+        if let code = MainActor.assumeIsolated({ CLI.run(args) }) { exit(code) }
         if let i = args.firstIndex(of: "--render-ui-preview"), i + 1 < args.count {
             MainActor.assumeIsolated { UIPreview.render(to: URL(fileURLWithPath: args[i + 1])) }
             exit(0)
@@ -41,9 +94,9 @@ enum Entry {
         ClaudePlusPlusApp.main()
     }
 
-    /// Claude++ nesmí profilům předat proměnné, které zdědil od procesu, který ho spustil
-    /// (např. z relace Claude Code: účet, id relace, spojení na ni). Spuštěné instance dědí
-    /// prostředí Claude++, proto se tyto proměnné hned po startu smažou.
+    /// Claude++ must not pass on variables it inherited from the process that started it
+    /// (for example from a Claude Code session: account, session id, connection to it). Started
+    /// instances inherit Claude++'s environment, so these variables are removed right at start.
     static func sanitizeEnvironment() {
         let exact: Set<String> = ["CLAUDECODE", "AI_AGENT", "BAGGAGE", "__CFBundleIdentifier", "PWD", "OLDPWD"]
         for key in ProcessInfo.processInfo.environment.keys
@@ -62,7 +115,7 @@ struct ClaudePlusPlusApp: App {
             MenuContent()
                 .environmentObject(store)
         } label: {
-            // ikona Claude++ v barvě profilu v popředí a vedle ní jeho název
+            // the Claude++ icon in the color of the profile in front, with its name next to it
             if let front = store.frontProfile {
                 Label {
                     Text(front.name)
@@ -85,7 +138,7 @@ struct ClaudePlusPlusApp: App {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
-        // adresy claudeplusplus:// (ze spouštěčů a z příkazové řádky)
+        // claudeplusplus:// URLs (from the command line and Shortcuts)
         NSAppleEventManager.shared().setEventHandler(self,
                                                      andSelector: #selector(handleGetURL(_:withReplyEvent:)),
                                                      forEventClass: AEEventClass(kInternetEventClass),
@@ -96,11 +149,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         LSRegisterURL(Bundle.main.bundleURL as CFURL, true)
         MainActor.assumeIsolated {
             ProfileStore.shared.removeLegacyLaunchers()
-            if ProfileStore.shared.isFirstRun {
-                Alerts.info("Claude++ běží v liště nahoře",
-                            "Klikni na ikonu Claude++ v liště nabídek (vpravo nahoře). Tam přepínáš mezi profily Clauda; "
-                            + "nový profil pro další účet přidáš ve Správě profilů (⌘,). Výchozí profil je tvůj dosavadní Claude.\n\n"
-                            + "Spouštění po přihlášení do macOS zapneš v téže nabídce.")
+            AppSettings.applyAppearance()
+            SelfUpdate.showInstalledNotesIfNeeded()
+            ProfileStore.shared.startConfigWatcher()
+            NotificationClickRouter.shared.start()
+            if UserDefaults.standard.bool(forKey: ProfileStore.welcomePendingKey) {
+                UserDefaults.standard.removeObject(forKey: ProfileStore.welcomePendingKey)
+                Alerts.info(String(localized: "Claude++ is in the menu bar"),
+                            String(localized: """
+                            Click the Claude++ icon in the menu bar (top right). That is where you switch between Claude profiles; \
+                            add a profile for another account in Manage Profiles (⌘,). The default profile is your existing Claude.
+
+                            Turn on Open at Login in the same menu.
+                            """))
             }
         }
     }

@@ -1,8 +1,4 @@
-archiv/
 .DS_Store
 *.dmg
 *.zip
-# Czech internal documents (instructions and notes for colleagues, audit), kept outside the public repository
-Instalace.md
-Novinky.md
-AUDIT.md
+dist/

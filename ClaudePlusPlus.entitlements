@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- Claude++ posílá Claudu událost „znovu otevřít okno“ (kAEReopenApplication) -->
+	<!-- Claude++ sends Claude the “reopen window” event (kAEReopenApplication) -->
 	<key>com.apple.security.automation.apple-events</key>
 	<true/>
 </dict>

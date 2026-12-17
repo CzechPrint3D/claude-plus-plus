@@ -1,18 +1,18 @@
 import Foundation
 
-/// Zjistí doménu účtu přihlášeného v profilu Clauda. Vrací jen doménu za „@“;
-/// celá adresa se nikam neukládá ani nevypisuje. Soubory Clauda se jen čtou.
+/// Detects the domain of the account signed in to a Claude profile. Returns only the domain after "@";
+/// the full address is never stored or printed. Claude's files are only read.
 ///
-/// Zdroje (v tomto pořadí):
-/// - profil s vlastní konfigurací Code: `<CLAUDE_CONFIG_DIR>/.claude.json` → `oauthAccount.emailAddress`
-///   (Claude ho zapíše hned po přihlášení, čistý JSON, patří jen tomuto profilu);
-/// - webová část Clauda: IndexedDB `https_claude.ai_0` → `email_address`. Větší záznamy jsou tam
-///   komprimované (Snappy), proto se bere jen doména zapsaná celá a ukončená uvozovkou;
-/// - výchozí profil jako poslední možnost: `~/.claude.json` (sdílí ho i Claude Code v terminálu).
+/// Sources (in this order):
+/// - a profile with its own Code configuration: `<CLAUDE_CONFIG_DIR>/.claude.json` → `oauthAccount.emailAddress`
+///   (Claude writes it right after sign-in; plain JSON that belongs to this profile only);
+/// - Claude's web part: IndexedDB `https_claude.ai_0` → `email_address`. Larger records there are
+///   compressed (Snappy), so only a domain written out in full and terminated by a quote is used;
+/// - the default profile as a last resort: `~/.claude.json` (also shared by Claude Code in the terminal).
 enum AccountDetector {
     private static let key = Data("email_address".utf8)
     private static let accountMarker = Data("tagged_id".utf8)
-    /// Větší soubory se nečtou (ochrana proti velkým databázím).
+    /// Larger files aren't read (protection against large databases).
     private static let maxFileSize = 64 * 1024 * 1024
 
     static func indexedDBDir(dataPath: String) -> URL {
@@ -25,7 +25,7 @@ enum AccountDetector {
         return isDefault ? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude.json") : nil
     }
 
-    /// Podpis stavu zdrojů (nejnovější soubor + velikost + čas), aby se znovu četlo jen po změně.
+    /// Signature of the sources' state (newest file + size + time), so they are re-read only after a change.
     static func signature(dataPath: String, codeConfigPath: String?, isDefault: Bool) -> String? {
         var urls = levelDBFiles(dataPath: dataPath).prefix(1).map { $0 }
         if let json = claudeJSON(codeConfigPath: codeConfigPath, isDefault: isDefault) { urls.append(json) }
@@ -42,7 +42,7 @@ enum AccountDetector {
         let idb = indexedDBDomain(dataPath: dataPath)
         if codeConfigPath != nil, let json = claudeJSON(codeConfigPath: codeConfigPath, isDefault: isDefault),
            let d = jsonDomain(json) {
-            // po přepnutí účtu vyhrává zdroj, který se změnil naposledy
+            // after switching accounts, the most recently changed source wins
             if let idb, idb.domain != d, idb.modified > modified(json) { return idb.domain }
             return d
         }
@@ -68,8 +68,8 @@ enum AccountDetector {
 
     // MARK: - IndexedDB (LevelDB)
 
-    /// Soubory .log a .ldb od naposledy změněného (číslo souboru pořadí nezaručuje, kompakce
-    /// může vytvořit .ldb s vyšším číslem než živý .log).
+    /// .log and .ldb files, most recently modified first (the file number doesn't guarantee order; compaction
+    /// can create an .ldb with a higher number than the live .log).
     private static func levelDBFiles(dataPath: String) -> [URL] {
         let dir = indexedDBDir(dataPath: dataPath)
         let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
@@ -81,7 +81,7 @@ enum AccountDetector {
             .sorted { mtime($0) > mtime($1) }
     }
 
-    /// Nejdřív záznam účtu (s `tagged_id`) ve všech souborech, teprve pak jakýkoli jiný výskyt.
+    /// First the account record (with `tagged_id`) in all files, only then any other occurrence.
     private static func indexedDBDomain(dataPath: String) -> (domain: String, modified: Date)? {
         var fallback: (domain: String, modified: Date)?
         for file in levelDBFiles(dataPath: dataPath) {
@@ -93,7 +93,7 @@ enum AccountDetector {
         return fallback
     }
 
-    /// Poslední výskyt `email_address` u objektu účtu (poblíž `tagged_id`) s celou, nekomprimovanou doménou.
+    /// The last occurrence of `email_address` in the account object (near `tagged_id`) with a complete, uncompressed domain.
     private static func lastDomain(in data: Data) -> (anchored: String?, any: String?) {
         var fallback: String?
         var searchEnd = data.endIndex
@@ -107,7 +107,7 @@ enum AccountDetector {
         return (nil, fallback)
     }
 
-    /// Doména hodnoty za klíčem: V8 řetězec `"` <délka> <adresa>, za ním hned další klíč (`"`).
+    /// Domain of the value after the key: a V8 string `"` <length> <address>, immediately followed by the next key (`"`).
     private static func domainAfter(_ start: Data.Index, in data: Data) -> String? {
         let end = min(data.endIndex, start + 96)
         guard start < end, let at = data[start..<end].firstIndex(of: UInt8(ascii: "@")) else { return nil }
@@ -120,12 +120,12 @@ enum AccountDetector {
             bytes.append(b)
             i += 1
         }
-        // celá doména musí končit uvozovkou dalšího klíče; jinak jde o komprimovaný nebo useknutý záznam
+        // the whole domain must end with the next key's quote; otherwise the record is compressed or truncated
         guard i < data.endIndex, data[i] == UInt8(ascii: "\"") else { return nil }
         return validDomain(String(decoding: bytes, as: UTF8.self))
     }
 
-    // MARK: - Pomocné
+    // MARK: - Helpers
 
     private static func validDomain(_ raw: String) -> String? {
         let d = raw.lowercased()
@@ -136,7 +136,7 @@ enum AccountDetector {
         return d
     }
 
-    /// Čte jen běžný soubor (ne odkaz, rouru ani zařízení) a nejvýš `maxFileSize` bajtů.
+    /// Reads only a regular file (not a link, pipe or device) and at most `maxFileSize` bytes.
     private static func readSmall(_ url: URL) -> Data? {
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { return nil }

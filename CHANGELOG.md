@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.3.0 (2026-12-17)
+
+- **Update progress window.** "Update Claude" shows each step (quitting the profiles, installing, starting them again), each profile's
+  state, the time and what Claude++ is waiting for. It can be cancelled while the profiles quit. A profile that accepts the quit but keeps
+  running for 30 s (seen with Claude's Cowork virtual machine) gets a **Force quit** button, confirmed in the window.
+- **What's new in Claude.** After an update, the Claude Desktop entries of the official changelog since your previous update, also after
+  an update Claude did by itself.
+- No needless 30 s wait for the default profile when the Claude installer does not start it.
+- **Claude++ updates itself.** It checks GitHub once a day, offers a new version with its release notes and installs it only when you
+  click Install: it verifies the SHA-256 and the app, replaces itself and restarts. Turn the offers off in the menu.
+- **`install.sh`**: one command installs Claude++ or updates any older version, including 1.2.0 and older.
+- **Notification clicks reach the right profile.** macOS hands a click on a Claude notification to any running instance; 8 of 13 clicks
+  in one test log opened in a profile without that session. Claude++ sees it in Claude's log and opens the Code or Cowork session in the
+  running profile that has it. `--notification-clicks` lists such clicks.
+- The menu shows the installed version above Quit Claude++.
+- **English and Czech**: Claude++ follows the language of macOS, or the one picked in the menu. **Appearance**: like macOS, light or dark.
+- **Command line and AI agents:** `--list`, `--add-profile`, `--rename`, `--set-color`, `--remove-profile` (keeps data), `--open`,
+  `--account-color`, `--launch-at-login`, `--offer-updates`, plus a [guide for agents](docs/agent-guide.md). A running Claude++ reloads
+  its configuration when it changes. `--open` asks the running Claude++ to open the profile and waits until it runs; an unknown option
+  is an error. While Claude is being updated, commands, Install and Restart and a language change wait instead of quitting Claude++.
+
 ## 1.2.0 (2026-12-16)
 
 - First public release.

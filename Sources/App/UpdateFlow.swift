@@ -1,24 +1,24 @@
 import AppKit
 
-/// Stažená aktualizace Clauda, která čeká na instalaci.
+/// A downloaded Claude update waiting to be installed.
 struct PendingUpdate: Equatable {
-    /// Verze, která se nainstaluje.
+    /// The version that will be installed.
     let version: String
-    /// Verze, která je teď v /Applications.
+    /// The version currently in /Applications.
     let installed: String
-    /// Stažený balíček je na disku. Claude ho při další kontrole aktualizací maže, i když ShipIt dál čeká;
-    /// pak se aktualizace nenainstaluje a Claude ji stáhne znovu až po svém restartu.
+    /// The downloaded package is on disk. Claude deletes it at its next update check even while ShipIt keeps waiting;
+    /// the update then doesn't install and Claude downloads it again only after it restarts.
     let ready: Bool
 }
 
-/// Aktualizace Clauda (Squirrel.Mac / ShipIt), jen čtení.
+/// Claude updates (Squirrel.Mac / ShipIt), read-only.
 ///
-/// Claude po stažení aktualizace spustí ShipIt, který čeká, až skončí VŠECHNY procesy Claude.app,
-/// a teprve pak vymění aplikaci. „Relaunch to update“ ale ukončí jen jednu instanci, takže při více
-/// profilech se aktualizace nepoužije a ukončený profil se jen znovu spustí. Po instalaci ShipIt
-/// spustí Clauda bez parametrů, tedy jen výchozí profil.
-/// Čtení souborů, které může kdokoli s právy uživatele podvrhnout: jen běžný soubor (ne odkaz, roura,
-/// zařízení), velikost se kontroluje před čtením a čte se nejvýš `max` bajtů (u `tail` z konce souboru).
+/// After downloading an update, Claude starts ShipIt, which waits until ALL Claude.app processes have quit
+/// and only then replaces the app. "Relaunch to update", however, quits only one instance, so with several
+/// profiles the update isn't applied and the quit profile just starts again. After installing, ShipIt
+/// starts Claude without arguments, i.e. only the default profile.
+/// Reading files that anyone with the user's rights could forge: regular files only (no links, pipes,
+/// devices), the size is checked before reading and at most `max` bytes are read (for `tail`, from the end of the file).
 enum SafeFile {
     static func read(_ url: URL, max: Int, tail: Bool = false) -> Data? {
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
@@ -32,7 +32,7 @@ enum SafeFile {
         return try? handle.read(upToCount: max)
     }
 
-    /// Čas změny a velikost (pro mezipaměť), bez následování odkazů.
+    /// Modification time and size (for caching), without following links.
     static func stamp(_ url: URL) -> String? {
         var st = stat()
         guard lstat(url.path, &st) == 0 else { return nil }
@@ -44,12 +44,12 @@ enum ClaudeUpdate {
     static let cacheFolder = Paths.home.appendingPathComponent("Library/Caches/\(ClaudeControl.bundleID).ShipIt", isDirectory: true)
     static let stateFile = Paths.home
         .appendingPathComponent("Library/Caches/\(ClaudeControl.bundleID).ShipIt/ShipItState.plist")
-    /// Skutečná cesta je …/Claude.app/Contents/Frameworks/Squirrel.framework/Versions/A/Resources/ShipIt.
+    /// The actual path is …/Claude.app/Contents/Frameworks/Squirrel.framework/Versions/A/Resources/ShipIt.
     private static func isClaudeShipIt(_ path: String) -> Bool {
         path.contains("Claude.app/Contents/Frameworks/Squirrel.framework/") && path.hasSuffix("/Resources/ShipIt")
     }
 
-    /// Verze aplikace přečtená přímo z Info.plist (Bundle si hodnoty pamatuje a po aktualizaci by lhal).
+    /// App version read directly from Info.plist (Bundle caches values and would be wrong after an update).
     static func version(of app: URL) -> String? {
         guard let data = SafeFile.read(app.appendingPathComponent("Contents/Info.plist"), max: 1_000_000),
               let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return nil }
@@ -60,7 +60,7 @@ enum ClaudeUpdate {
         ClaudeControl.appURL.flatMap(version(of:))
     }
 
-    /// Běžící procesy ShipIt z balíčku Clauda (během instalace může být balíček dočasně přesunutý).
+    /// Running ShipIt processes from Claude's bundle (the bundle may be temporarily moved during installation).
     static func shipItPIDs() -> [pid_t] {
         let needed = proc_listallpids(nil, 0)
         guard needed > 0 else { return [] }
@@ -76,39 +76,44 @@ enum ClaudeUpdate {
         return result
     }
 
-    /// ShipIt opravdu skončil: nenalezen ani při druhé kontrole o 3 s později (launchd ho může restartovat).
+    /// Will ShipIt start Claude (default profile) itself after installing? Based on its state; unknown = yes (then we wait).
+    static func launchesAfterInstall() -> Bool {
+        readState()?["launchAfterInstallation"] as? Bool ?? true
+    }
+
+    /// ShipIt has really finished: not found even on a second check 3 s later (launchd may restart it).
     static func shipItFinished() async -> Bool {
         guard shipItPIDs().isEmpty else { return false }
         try? await Task.sleep(nanoseconds: 3_000_000_000)
         return shipItPIDs().isEmpty
     }
 
-    /// Čekající aktualizace: ShipIt Clauda běží a čeká na ukončení všech instancí.
+    /// Pending update: Claude's ShipIt is running and waiting for all instances to quit.
     static func pending() -> PendingUpdate? {
         guard !shipItPIDs().isEmpty,
               let state = readState(),
               state["bundleIdentifier"] as? String == ClaudeControl.bundleID,
               let current = installedVersion() else { return nil }
-        // balíček se čte jen ze složky ShipItu (stavový soubor může kdokoli přepsat)
+        // the package is read only from ShipIt's folder (anyone could overwrite the state file)
         let cache = cacheFolder.resolvingSymlinksInPath().standardizedFileURL.path + "/"
         let bundle = (state["updateBundleURL"] as? String).flatMap(URL.init(string:))
             .flatMap { $0.isFileURL && !$0.path.contains("/../")
                 && $0.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(cache) ? $0 : nil }
         let bundleVersion = bundle.flatMap(version(of:))
-        let new = bundleVersion ?? lastDownloadedVersion() ?? "novou verzi"
+        let new = bundleVersion ?? lastDownloadedVersion() ?? String(localized: "the new version")
         guard new != current else { return nil }
         return PendingUpdate(version: new, installed: current, ready: bundleVersion != nil)
     }
 
-    /// Stavový soubor ShipItu je JSON (navzdory příponě .plist); pro jistotu se přečte i jako plist.
+    /// ShipIt's state file is JSON (despite the .plist extension); it's also read as a plist just in case.
     static func readState() -> [String: Any]? {
         guard let data = SafeFile.read(stateFile, max: 1_000_000) else { return nil }
         if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { return json }
         return try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
     }
 
-    /// Časy, kdy se nějaká instance ukončovala kvůli aktualizaci („beforeQuitForUpdate“ v logu Clauda).
-    /// Log je společný pro všechny instance, proto se páruje s časem ukončení procesu.
+    /// Times when some instance was quitting for an update ("beforeQuitForUpdate" in Claude's log).
+    /// The log is shared by all instances, so it's matched against the process's quit time.
     static func quitForUpdateTimes() -> [Date] {
         let log = Paths.home.appendingPathComponent("Library/Logs/Claude/main.log")
         guard let data = SafeFile.read(log, max: 1_000_000, tail: true) else { return [] }
@@ -120,17 +125,17 @@ enum ClaudeUpdate {
             .compactMap { formatter.date(from: String($0.prefix(19))) }
     }
 
-    /// Ukončila se instance právě kvůli aktualizaci? (záznam v logu nejvýš 60 s před ukončením – Claude se může
-    /// ještě zeptat, jestli přerušit běžící práci; počítá se jen, když čeká instalátor aktualizace)
+    /// Did the instance quit because of an update? (log entry at most 60 s before quitting – Claude may still
+    /// ask whether to interrupt running work; counts only while the update installer is waiting)
     static func quitForUpdate(at end: Date) -> Bool {
         quitForUpdateTimes().contains { $0 <= end.addingTimeInterval(2) && $0 >= end.addingTimeInterval(-60) }
     }
 
-    /// Poslední stažená verze podle logu Clauda (jen čtení konce souboru), když už balíček na disku není.
+    /// The last downloaded version according to Claude's log (reads only the end of the file), once the package is gone from disk.
     private static var downloadedCache: (key: String, version: String?)?
 
     static func lastDownloadedVersion() -> String? {
-        // log se při 10 MB přejmenuje na main1.log (a starší dál), proto i předchozí soubor
+        // at 10 MB the log is renamed to main1.log (and older ones onward), so the previous file is read too
         let logs = ["main.log", "main1.log"].map { Paths.home.appendingPathComponent("Library/Logs/Claude/\($0)") }
         let key = logs.map { SafeFile.stamp($0) ?? "-" }.joined(separator: "|")
         if let cached = downloadedCache, cached.key == key { return cached.version }
@@ -150,7 +155,7 @@ enum ClaudeUpdate {
     }
 }
 
-/// „Aktualizovat Clauda“: ukončí všechny instance, počká na instalaci a spustí znovu profily, které běžely.
+/// "Update Claude": quits all instances, waits for the installation and restarts the profiles that were running.
 @MainActor
 enum UpdateFlow {
     static func start() {
@@ -159,12 +164,16 @@ enum UpdateFlow {
         store.refreshUpdate()
         guard !store.isUpdating else { return }
         guard let shown = store.pendingUpdate else {
-            Alerts.info("Žádná aktualizace nečeká", "Claude teď nemá staženou aktualizaci, která by čekala na instalaci.")
+            Alerts.info(String(localized: "No Update Pending"),
+                        String(localized: "Claude has no downloaded update waiting to be installed."))
             return
         }
         guard store.unreadableCount == 0 else {
-            Alerts.info("Aktualizaci teď nespustím",
-                        "Některou běžící instanci Clauda nejde rozpoznat, takže bych ji po aktualizaci nemusel správně spustit. Zkus to za chvíli znovu.",
+            Alerts.info(String(localized: "Can't Start the Update Now"),
+                        String(localized: """
+                        A running Claude instance can't be identified, so it might not restart correctly after \
+                        the update. Try again in a moment.
+                        """),
                         style: .warning)
             return
         }
@@ -172,164 +181,224 @@ enum UpdateFlow {
         let othersShown = store.otherInstances
         let shownPaths = Set(store.instances.map { ClaudeControl.folded($0.dataPath) })
         let nothingRuns = running.isEmpty && othersShown.isEmpty
-        let names = (running.map { "„\($0.name)“" } + othersShown.map { Paths.tilde($0.dataPath) }).joined(separator: ", ")
+        let names = (running.map { String(localized: "“\($0.name)”") } + othersShown.map { Paths.tilde($0.dataPath) }).joined(separator: ", ")
 
         let alert = NSAlert()
-        alert.messageText = "Aktualizovat Clauda na \(shown.version)?"
-        let refetch = shown.ready ? "" : "\n\nStažená aktualizace už na disku není (Claude ji při kontrole aktualizací smazal). "
-            + "Po restartu ji Claude stáhne znovu a Claude++ pak nabídne dokončení."
+        alert.messageText = String(localized: "Update Claude to \(shown.version)?")
+        let refetch = shown.ready ? "" : "\n\n" + String(localized: """
+            The downloaded update is no longer on disk (Claude deleted it while checking for updates). \
+            After the restart, Claude will download it again and Claude++ will offer to finish the update.
+            """)
         alert.informativeText = nothingRuns
-            ? "Žádný profil neběží. Aktualizace se nainstaluje hned a pak se spustí výchozí profil."
-            : """
-            Aktualizace se nainstaluje, až budou ukončené všechny instance Clauda. Claude++ teď ukončí \
-            \(names) stejně jako ⌘Q, počká na instalaci (obvykle do minuty) a pak je znovu spustí, \
-            každý se svými daty.
+            ? String(localized: "No profile is running. The update will install right away, then the default profile will start.")
+            : String(localized: """
+            The update installs once all Claude instances have quit. Claude++ will now quit \
+            \(names) just like ⌘Q, wait for the installation (usually under a minute), and then restart them, \
+            each with its own data.
 
-            Rozdělaná práce v nich se přeruší (běžící úlohy v Code nebo Coworku). Pokud se Claude při \
-            ukončení na něco zeptá, odpověz mu.
-            """ + refetch
-        alert.addButton(withTitle: "Aktualizovat")
+            Work in progress in them will be interrupted (running tasks in Code or Cowork). If Claude asks \
+            something while quitting, answer it.
+            """) + refetch
+        alert.addButton(withTitle: String(localized: "Update"))
         Alerts.addCancel(alert)
         guard Alerts.run(alert) == .alertFirstButtonReturn else { return }
 
-        // stav se během dialogu mohl změnit: vše znovu z jednoho čerstvého snímku
+        // the state may have changed during the dialog: re-read everything from one fresh snapshot
         store.refresh()
         store.refreshUpdate()
         let sameInstances = Set(store.instances.map { ClaudeControl.folded($0.dataPath) }) == shownPaths
         guard sameInstances, !store.isUpdating, !store.isRelaunchingAfterUpdate, let update = store.pendingUpdate, update.version == shown.version,
               store.unreadableCount == 0 else {
-            Alerts.info("Aktualizaci teď nespustím",
-                        "Během dialogu se stav změnil (spustil nebo ukončil se profil, aktualizace už nečeká, nebo některou instanci nejde rozpoznat). "
-                        + "Zkus to znovu.", style: .warning)
+            Alerts.info(String(localized: "Can't Start the Update Now"),
+                        String(localized: """
+                        Something changed while the dialog was open (a profile started or quit, the update is no \
+                        longer pending, or an instance can't be identified). Try again.
+                        """), style: .warning)
             return
         }
         running = store.profiles.filter { store.isRunning($0) }
         let others = store.otherInstances
         let front = store.frontProfile
         let instances = store.instances
-        // když nic neběží, ShipIt po instalaci Clauda sám nespustí; spustí se aspoň výchozí profil
+        // when nothing is running, ShipIt doesn't start Claude after installing; start at least the default profile
         if running.isEmpty && others.isEmpty, let def = store.profiles.first(where: \.isDefault) { running = [def] }
-        // instance, které se kvůli téže aktualizaci ukončily dřív (noční instalace, Relaunch to update),
-        // zůstávají v seznamu odložených spuštění a spustí se, až instalátor skončí
+        // instances that quit earlier for the same update (overnight install, Relaunch to update)
+        // stay in the list of deferred launches and start once the installer finishes
         store.isUpdating = true
         log.notice("Update flow: quitting \(instances.count) instance(s) for Claude \(update.version, privacy: .public)")
+        let progress = makeProgress(update: update, running: running, others: others, instances: instances)
+        UpdateProgressWindow.show(progress)
         Task {
-            await perform(update: update, instances: instances, running: running, others: others, front: front)
+            await perform(update: update, instances: instances, running: running, others: others, front: front, progress: progress)
             store.isUpdating = false
             store.refresh()
-            store.refreshUpdate()                        // odložená spuštění, až ShipIt skončí
+            store.refreshUpdate()                        // deferred launches, once ShipIt finishes
         }
     }
+
+    /// Rows of the progress window: profiles that will run again, and other instances.
+    private static func makeProgress(update: PendingUpdate, running: [Profile], others: [ClaudeControl.Instance],
+                                     instances: [ClaudeControl.Instance]) -> UpdateProgress {
+        let store = ProfileStore.shared
+        let progress = UpdateProgress(from: update.installed, to: update.version)
+        for p in running.sorted(by: { $0.isDefault && !$1.isDefault }) {
+            progress.add(id: ClaudeControl.folded(p.dataPath), name: p.name, colorHex: store.effectiveColorHex(p),
+                         pid: store.instance(for: p)?.pid)
+        }
+        for inst in others {
+            progress.add(id: ClaudeControl.folded(inst.dataPath), name: Paths.tilde(inst.dataPath), colorHex: "#6B7280", pid: inst.pid)
+        }
+        return progress
+    }
+
+    static func itemID(_ inst: ClaudeControl.Instance) -> String { ClaudeControl.folded(inst.dataPath) }
 
     private static func sleep(_ seconds: Double) async {
         try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
     }
 
     private static func perform(update: PendingUpdate, instances: [ClaudeControl.Instance], running: [Profile],
-                                others: [ClaudeControl.Instance], front: Profile?) async {
+                                others: [ClaudeControl.Instance], front: Profile?, progress: UpdateProgress) async {
         let store = ProfileStore.shared
 
-        // 1) běžné ukončení všech instancí (jako ⌘Q). Když v instanci ještě něco běží (relace v Code,
-        //    terminál), Claude ukončení odmítne a v okně se zeptá, jestli práci přerušit. To okno proto
-        //    Claude++ přenese dopředu, ať je otázka vidět, a čeká, dokud uživatel neodpoví.
+        // 1) normal quit of all instances (like ⌘Q). When something is still running in an instance (a Code session,
+        //    a terminal), Claude refuses to quit and asks in a window whether to interrupt the work. Claude++ therefore
+        //    brings that window forward so the question is visible. Sometimes, though, Claude accepts the quit and never
+        //    finishes it (16 Dec 2026: it was waiting for the Cowork virtual machine); the window marks such a profile and offers to force quit it.
+        progress.set(.quitting, UpdateTexts.quitting())
+        for inst in instances { progress.setState(itemID(inst), .quitting) }
         for inst in instances { inst.app.terminate() }
         let start = Date()
         var surfaced: pid_t?
-        var lastAsk = Date()
+        var forced: Set<pid_t> = []
         while instances.contains(where: { !$0.app.isTerminated }) {
+            let waited = Date().timeIntervalSince(start)
+            for inst in instances {
+                let id = itemID(inst)
+                if inst.app.isTerminated {
+                    progress.setState(id, .quit)
+                } else if progress.forceRequested.contains(id), !forced.contains(inst.pid) {
+                    forced.insert(inst.pid)
+                    log.notice("Update flow: force quitting instance \(inst.pid) on user request")
+                    inst.app.forceTerminate()
+                } else if waited > 30 {
+                    progress.setState(id, .stuck)
+                }
+            }
             let stuck = instances.filter { !$0.app.isTerminated }
-            if Date().timeIntervalSince(start) > 4, let first = stuck.first, surfaced != first.pid {
+            if waited > 4, let first = stuck.first, surfaced != first.pid {
                 surfaced = first.pid
                 log.notice("Update flow: instance \(first.pid) still running, bringing its window forward")
                 ClaudeControl.bringToFront(first.app)
             }
-            if Date().timeIntervalSince(lastAsk) > 240 {
-                let names = stuck.map { "„\(store.label(forDataPath: $0.dataPath))“" }.joined(separator: ", ")
-                let alert = NSAlert()
-                alert.messageText = "Čekám na ukončení Clauda"
-                alert.informativeText = "Profily \(names) se zatím neukončily. Claude se v jejich okně nejspíš ptá, jestli přerušit "
-                    + "běžící práci – odpověz mu tam (nebo ho ukonči ⌘Q). Aktualizace pak pokračuje sama."
-                alert.addButton(withTitle: "Čekat dál")
-                alert.addButton(withTitle: "Zrušit aktualizaci")
-                if Alerts.run(alert) == .alertSecondButtonReturn {
-                    log.notice("Update flow: cancelled while waiting for quit")
-                    await relaunch(running: running, others: others, front: front)
-                    return
-                }
-                lastAsk = Date()
-                surfaced = nil                                // znovu ukázat okno s otázkou
+            if waited > 30 {
+                let names = stuck.map { UpdateTexts.quoted(store.label(forDataPath: $0.dataPath)) }.joined(separator: ", ")
+                progress.set(.quitting, UpdateTexts.stuck(names))
+            }
+            if progress.cancelRequested {
+                log.notice("Update flow: cancelled while waiting for quit")
+                progress.set(.cancelled, String(localized: "Restarting the profiles that already quit. Try the update later."))
+                for inst in instances where !inst.app.isTerminated { progress.setState(itemID(inst), .running) }
+                await relaunch(running: running, others: others, front: front, progress: progress)
+                progress.set(.cancelled, UpdateTexts.canceled())
+                return
             }
             await sleep(0.5)
         }
+        for inst in instances { progress.setState(itemID(inst), .quit) }
 
-        // 2) ShipIt teď vymění aplikaci (a případně sám spustí výchozí profil); do jeho konce nic nespouštět
+        // what's new in Claude Desktop since the previous update (loaded during the installation)
+        if update.ready, progress.changelog == nil {
+            let changelog = ChangelogModel(since: ClaudeNewsWindow.installDate())
+            changelog.load()
+            progress.changelog = changelog
+        }
+
+        // 2) ShipIt now replaces the app; launch nothing until it finishes. It starts the default profile itself only
+        //    when its state says so (launchAfterInstallation); otherwise we don't wait for it.
+        let shipItLaunches = ClaudeUpdate.launchesAfterInstall()
+        progress.set(.installing, UpdateTexts.installing())
         let installStart = Date()
-        let installLimit: Double = update.ready ? 180 : 60    // bez balíčku nemá co instalovat
+        let installLimit: Double = update.ready ? 180 : 60    // without the package there's nothing to install
         var shipItDone = false
         while Date().timeIntervalSince(installStart) < installLimit {
             if await ClaudeUpdate.shipItFinished() { shipItDone = true; break }
             await sleep(0.5)
         }
         let installed = ClaudeUpdate.installedVersion()
-        log.notice("Update flow: ShipIt done=\(shipItDone), installed \(installed ?? "?", privacy: .public)")
+        progress.installedVersion = installed
+        log.notice("Update flow: ShipIt done=\(shipItDone), launches=\(shipItLaunches), installed \(installed ?? "?", privacy: .public)")
 
-        // ShipIt ještě běží: teď nic nespouštět, jinak by po jeho dokončení mohl vzniknout druhý výchozí profil.
-        // Profily se spustí, až ShipIt skončí (stejná cesta jako po noční aktualizaci).
+        // ShipIt is still running: launch nothing now, otherwise a second default profile could appear once it finishes.
+        // Profiles start once ShipIt finishes (same path as after an overnight update).
         guard shipItDone else {
             store.deferRelaunch(running.map { ($0.dataPath, $0.codeConfigPath) } + others.map { ($0.dataPath, $0.codeConfigDir) })
-            Alerts.info("Instalátor Clauda ještě pracuje",
-                        "Aktualizace se ještě instaluje. Profily (\(running.map(\.name).joined(separator: ", "))) spustím znovu, "
-                        + "až instalátor skončí. Kdyby se nespustily, otevři je z nabídky Claude++.", style: .warning)
+            for i in progress.items.indices { progress.items[i].state = .notRelaunched }
+            progress.set(.deferred, UpdateTexts.deferred())
             return
         }
 
-        // 3) znovu spustit profily, které běžely, a dát dopředu ten, který byl vepředu
-        await relaunch(running: running, others: others, front: front, waitForShipItDefault: true)
+        // 3) restart the profiles that were running and bring forward the one that was in front
+        progress.set(.launching, UpdateTexts.launching())
+        await relaunch(running: running, others: others, front: front, progress: progress, waitForShipItDefault: shipItLaunches)
 
-        // 4) výsledek
+        // 4) result
         store.refresh()
         let missing = running.filter { !store.isRunning($0) }.map(\.name)
-        let missingNote = missing.isEmpty ? "" : "\n\nNepodařilo se znovu spustit: \(missing.joined(separator: ", ")). Otevři je z nabídky Claude++."
+        let missingNote = missing.isEmpty ? ""
+            : " " + String(localized: "Couldn't restart: \(missing.joined(separator: ", ")). Open them from the Claude++ menu.")
         if !update.ready, installed != update.version, let installed {
-            store.isUpdating = false                     // během čekání na nové stažení jdou profily otevírat
+            store.isUpdating = false                     // profiles can be opened while waiting for the new download
+            progress.set(.waitingForDownload, UpdateTexts.waitingForDownload())
             let retry = await offerRetry(installed: installed)
             store.refresh()
             guard let again = retry, store.unreadableCount == 0, !store.isRelaunchingAfterUpdate else {
+                progress.set(.done(installed: false),
+                             String(localized: "Claude is still on version \(installed). You can finish the update later from the Claude++ menu."))
                 if retry != nil {
-                    Alerts.info("Aktualizaci teď nedokončím", "Některou instanci nejde rozpoznat nebo právě probíhá spouštění. "
-                                + "Zvol Aktualizovat Clauda v nabídce za chvíli znovu.", style: .warning)
+                    Alerts.info(String(localized: "Can't Finish the Update Now"), String(localized: """
+                                An instance can't be identified, or profiles are starting right now. \
+                                Choose Update Claude from the menu again in a moment.
+                                """), style: .warning)
                 }
                 return
             }
-            // druhé kolo s čerstvě staženým balíčkem (profily, které teď běží, a ten vepředu)
+            // second round with the freshly downloaded package (the profiles running now, and the one in front)
             store.isUpdating = true
             let runningNow = store.profiles.filter { store.isRunning($0) }
+            let othersNow = store.otherInstances
+            let next = makeProgress(update: again, running: runningNow, others: othersNow, instances: store.instances)
+            next.startedAt = progress.startedAt
+            UpdateProgressWindow.show(next)
             await perform(update: again, instances: store.instances, running: runningNow,
-                          others: store.otherInstances, front: store.frontProfile ?? front)
+                          others: othersNow, front: store.frontProfile ?? front, progress: next)
             return
         }
+        let took = UpdateProgressView.clock(Date().timeIntervalSince(progress.startedAt))
+        ClaudeNewsWindow.remember(version: installed)      // this window already shows what's new, not the window after a silent update
         if installed == update.version {
-            Alerts.info("Claude je aktualizovaný na \(update.version)",
-                        "Znovu spuštěné profily: \(running.map(\.name).joined(separator: ", "))." + missingNote)
+            progress.set(.done(installed: true),
+                         UpdateTexts.done(took: took, version: update.version) + missingNote)
         } else {
-            Alerts.info("Aktualizace se nenainstalovala",
-                        "Claude je pořád ve verzi \(installed ?? "?")\(shipItDone ? "" : " a instalátor ještě nedoběhl"). "
-                        + "Profily jsou znovu spuštěné. Claude aktualizaci zkusí znovu sám." + missingNote, style: .warning)
+            progress.set(.done(installed: false), UpdateTexts.notInstalled(installed ?? "?") + missingNote)
         }
     }
 
-    /// Když se aktualizace nenainstalovala, protože balíček na disku chyběl, Claude ji po startu stáhne znovu.
-    /// Počká na to (nejvýš 5 minut) a nabídne dokončení. Vrací novou aktualizaci, když ji uživatel potvrdil.
+    /// When the update didn't install because the package was missing from disk, Claude downloads it again after starting.
+    /// Waits for that (up to 5 minutes) and offers to finish. Returns the new update if the user confirmed it.
     private static func offerRetry(installed: String) async -> PendingUpdate? {
         let start = Date()
         while Date().timeIntervalSince(start) < 300 {
             await sleep(5)
             if let again = ClaudeUpdate.pending(), again.ready {
                 let alert = NSAlert()
-                alert.messageText = "Claude aktualizaci stáhl znovu"
-                alert.informativeText = "Napoprvé se nenainstalovala (Claude je pořád ve verzi \(installed)), protože stažený balíček "
-                    + "Claude mezitím smazal. Teď je \(again.version) připravená. Dokončit aktualizaci? Profily se znovu restartují."
-                alert.addButton(withTitle: "Dokončit aktualizaci")
+                alert.messageText = String(localized: "Claude Downloaded the Update Again")
+                alert.informativeText = String(localized: """
+                    It didn't install the first time (Claude is still on version \(installed)) because Claude deleted \
+                    the downloaded package in the meantime. Version \(again.version) is now ready. Finish the update? \
+                    Profiles will restart again.
+                    """)
+                alert.addButton(withTitle: String(localized: "Finish Update"))
                 Alerts.addCancel(alert)
                 return Alerts.run(alert) == .alertFirstButtonReturn ? again : nil
             }
@@ -337,11 +406,11 @@ enum UpdateFlow {
         return nil
     }
 
-    /// Spustí profily (výchozí první) a ostatní instance, které běžely před aktualizací; nic, co už běží.
+    /// Starts the profiles (default first) and other instances that were running before the update; nothing that's already running.
     private static func relaunch(running: [Profile], others: [ClaudeControl.Instance], front: Profile?,
-                                 waitForShipItDefault: Bool = false) async {
+                                 progress: UpdateProgress, waitForShipItDefault: Bool = false) async {
         let store = ProfileStore.shared
-        // proces, který právě končí, chvíli nejde přečíst; do té doby by se nic nespustilo
+        // a process that is just quitting can't be read for a while; until then nothing would be launched
         let readableBy = Date().addingTimeInterval(30)
         store.refresh()
         while store.unreadableCount > 0, Date() < readableBy {
@@ -349,30 +418,76 @@ enum UpdateFlow {
             store.refresh()
         }
         for p in running.sorted(by: { $0.isDefault && !$1.isDefault }) {
+            let id = ClaudeControl.folded(p.dataPath)
             store.refresh()
+            if store.isRunning(p) { progress.setState(id, .launched); continue }
+            progress.setState(id, .launching)
             if p.isDefault, waitForShipItDefault {
-                // výchozí profil spouští po instalaci ShipIt sám; počkat (nejvýš 30 s), ať nevzniknou dva
+                // ShipIt starts the default profile itself after installing; wait (up to 30 s) so there aren't two
                 let until = Date().addingTimeInterval(30)
                 while !store.isRunning(p), Date() < until {
                     await sleep(0.5)
                     store.refresh()
                 }
             }
-            if store.isRunning(p) { continue }
-            store.open(p, interactive: false, fromUpdate: true)
+            if !store.isRunning(p) {
+                store.open(p, interactive: false, fromUpdate: true)
+                let deadline = Date().addingTimeInterval(20)
+                while !store.isRunning(p), Date() < deadline {
+                    await sleep(0.5)
+                    store.refresh()
+                }
+            }
+            progress.setState(id, store.isRunning(p) ? .launched : .failed)
+        }
+        for inst in others {
+            let id = itemID(inst)
+            progress.setState(id, .launching)
+            store.launchFolder(inst.dataPath, codeConfigDir: inst.codeConfigDir, fromUpdate: true)
             let deadline = Date().addingTimeInterval(20)
-            while !store.isRunning(p), Date() < deadline {
+            while !store.instances.contains(where: { ClaudeControl.sameFolder($0.dataPath, inst.dataPath) }), Date() < deadline {
                 await sleep(0.5)
                 store.refresh()
             }
-        }
-        for inst in others {
-            store.launchFolder(inst.dataPath, codeConfigDir: inst.codeConfigDir, fromUpdate: true)
+            progress.setState(id, store.instances.contains(where: { ClaudeControl.sameFolder($0.dataPath, inst.dataPath) }) ? .launched : .failed)
         }
         if let front {
-            await sleep(2)                               // okno se po startu teprve vytváří
+            await sleep(2)                               // the window is still being created after launch
             store.refresh()
             if let inst = store.instance(for: front) { ClaudeControl.bringToFront(inst.app) }
         }
+    }
+}
+
+/// Texts of the progress window (shared with the previews, so both use the same translations).
+enum UpdateTexts {
+    static func quoted(_ name: String) -> String { String(localized: "“\(name)”") }
+    static func quitting() -> String { String(localized: "Quitting profiles as with ⌘Q, letting Claude save its work ({t}).") }
+    static func stuck(_ names: String) -> String {
+        String(localized: """
+            Still waiting for \(names) to quit ({t}). If Claude is asking something in its window, answer it. \
+            Otherwise, use the Force Quit button next to the profile.
+            """)
+    }
+    static func canceled() -> String { String(localized: "Update canceled; profiles are running. Try the update later from the Claude++ menu.") }
+    static func installing() -> String { String(localized: "Claude's installer is replacing the app ({t}). This usually takes a few seconds.") }
+    static func deferred() -> String {
+        String(localized: """
+            The update is still installing. Profiles will restart when the installer finishes. \
+            If they don't start, open them from the Claude++ menu.
+            """)
+    }
+    static func launching() -> String { String(localized: "Starting the profiles that were running before ({t}).") }
+    static func waitingForDownload() -> String {
+        String(localized: """
+            The update didn't install the first time because Claude deleted the downloaded package in the meantime. \
+            Profiles are running. Waiting for Claude to download the update again ({t}, up to 5 minutes).
+            """)
+    }
+    static func done(took: String, version: String) -> String { String(localized: "Done in \(took). Claude is now on version \(version).") }
+    static func notInstalled(_ installed: String) -> String {
+        String(localized: """
+            Claude is still on version \(installed). Profiles are running; Claude will retry the update on its own.
+            """)
     }
 }

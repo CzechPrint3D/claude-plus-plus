@@ -1,13 +1,13 @@
 import AppKit
 import SwiftUI
 
-/// Obsah nabídky v liště.
+/// The menu bar menu.
 struct MenuContent: View {
     @EnvironmentObject private var store: ProfileStore
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
-        Section("Profily") {
+        Section("Profiles") {
             ForEach(Array(store.profiles.enumerated()), id: \.element.id) { index, p in
                 Button {
                     store.open(p)
@@ -23,7 +23,7 @@ struct MenuContent: View {
         }
 
         if !store.otherInstances.isEmpty {
-            Section("Další běžící instance") {
+            Section("Other Running Instances") {
                 ForEach(store.otherInstances, id: \.pid) { inst in
                     Button(Paths.tilde(inst.dataPath)) { store.activate(inst) }
                 }
@@ -32,48 +32,77 @@ struct MenuContent: View {
 
         if let pending = store.pendingLogin {
             Divider()
-            Button("Dokončit přihlášení „\(pending.profileName)“ – znovu spustit ostatní (\(pending.relaunch.count))") {
+            Button("Finish Sign-In to “\(pending.profileName)” – Restart Others (\(String(pending.relaunch.count)))") {
                 LoginFlow.finish()
             }
         }
 
         if store.isUpdating {
             Divider()
-            Text("Aktualizuji Clauda…")
+            Button("Updating Claude – Show Progress…") {
+                if let progress = UpdateProgress.current { UpdateProgressWindow.show(progress) }
+            }
         } else if let update = store.pendingUpdate {
             Divider()
-            Button("Aktualizovat Clauda na \(update.version) – restartovat profily…") { UpdateFlow.start() }
+            Button("Update Claude to \(update.version) – Restart Profiles…") { UpdateFlow.start() }
         }
 
         Divider()
-        Menu("Přihlásit profil") {
+        Menu("Sign In to a Profile") {
             ForEach(store.profiles) { p in
                 Button(p.name) { LoginFlow.start(p) }
             }
         }
-        Button("Správa profilů…") {
+        Button("Manage Profiles…") {
             NSApp.activate()
             openSettings()
         }
         .keyboardShortcut(",")
-        Toggle("Spouštět po přihlášení do macOS", isOn: Binding(
+        Toggle("Open at Login", isOn: Binding(
             get: { store.launchAtLogin },
             set: { store.setLaunchAtLogin($0) }))
 
+        if let release = store.selfUpdate {
+            Divider()
+            Button("Claude++ \(release.version) Available…") { SelfUpdate.offer(release) }
+        }
+        Menu("Claude++ Updates") {
+            Button("Check for Updates") { SelfUpdate.checkIfDue(force: true) }
+            Toggle("Offer New Versions from GitHub", isOn: Binding(
+                get: { SelfUpdate.enabled },
+                set: { SelfUpdate.enabled = $0; store.objectWillChange.send() }))
+        }
+        Menu("Language") {
+            ForEach(AppLanguage.allCases, id: \.self) { language in
+                Toggle(language.menuTitle, isOn: Binding(
+                    get: { AppSettings.language == language },
+                    set: { if $0, AppSettings.language != language { AppSettings.setLanguage(language, restart: true) } }))
+            }
+        }
+        Menu("Appearance") {
+            ForEach(AppAppearance.allCases, id: \.self) { appearance in
+                Toggle(appearance.menuTitle, isOn: Binding(
+                    get: { AppSettings.appearance == appearance },
+                    set: { if $0 { AppSettings.setAppearance(appearance); store.objectWillChange.send() } }))
+            }
+        }
+
         if let error = store.lastError {
             Divider()
-            Button("⚠︎ " + error.prefix(110) + (error.count > 110 ? "…" : "") + "  (skrýt)") { store.lastError = nil }
+            Button("⚠︎ " + error.prefix(110) + (error.count > 110 ? "…" : "") + "  " + String(localized: "(hide)")) { store.lastError = nil }
         }
 
         Divider()
-        Button("Ukončit Claude++") { NSApp.terminate(nil) }
+        // installed version, for information (a disabled item)
+        Text(verbatim: "Claude++ \(SelfUpdate.currentVersion)")
+        Button("Quit Claude++") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }
 
     private func title(for p: Profile) -> String {
-        var parts = [p.name]
-        if store.isFront(p) { parts.append("  ·  v popředí") } else if store.isRunning(p) { parts.append("  ·  běží") }
-        return parts.joined()
+        if store.isFront(p) { return String(localized: "\(p.name)  ·  in front") }
+        if store.isRunning(p) { return String(localized: "\(p.name)  ·  running") }
+        return p.name
     }
 }
 

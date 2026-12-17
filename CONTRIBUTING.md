@@ -27,7 +27,7 @@ git config core.hooksPath tools/hooks
 ```
 
 The hook keeps secrets and personal data out of commits. The build installs the app to `~/Applications` and launches it. What each source file does is in the
-[README](README.md#build). Comments in the source and the interface are in Czech; issues and pull requests in English are welcome.
+[README](README.md#build). The code and its comments are in English; the Czech translation is in `Resources/cs.lproj`. Issues and pull requests in English, please.
 
 These rules keep other people's data safe, please keep them:
 

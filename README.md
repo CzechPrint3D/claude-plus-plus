@@ -20,41 +20,92 @@ signing out. A small menu bar app that starts and switches between Claude profil
 - **Shared memory for Claude Code.** `CLAUDE.md`, project memory (`projects`) and `skills` are linked from `~/.claude`, so every profile
   sees the same instructions and projects while keeping its own sign-in.
 - **Claude updates with several profiles.** Claude installs an update only after *all* its instances have quit, but "Relaunch to update" and
-  the automatic overnight update quit only one. Claude++ shows **Aktualizovat Clauda** (Update Claude) in the menu when an update is
+  the automatic overnight update quit only one. Claude++ shows **Update Claude** in the menu when an update is
   waiting: it quits every profile like ⌘Q, waits for the install and starts again the profiles that were running, each with its own data.
+  A window shows each step, how long it takes and what Claude++ is waiting for, and offers to force quit a profile that does not quit.
   After an automatic update it restarts the profiles that were quit for it.
+- **What's new in Claude.** After an update Claude++ lists the Claude Desktop entries of the official
+  [changelog](https://claude.com/changelog?surface=desktop) since your previous update (Anthropic publishes no notes per version).
+- **Notification clicks reach the right profile.** macOS hands a click on a Claude notification to any running instance, so a profile
+  could open a session it does not have ("not available"). Claude++ notices it in Claude's log within a second and opens the session in
+  the profile that has it.
+- **Updates itself.** Claude++ checks GitHub once a day and offers a new version with its release notes. It installs it only when you
+  click Install, verifies it and restarts itself; the Claude windows keep running.
+- **Set up by an AI agent or from the command line.** `ClaudePlusPlus --add-profile`, `--list` and other commands, see below.
 - **Manage profiles:** add, rename, color, remove. A removed profile's data goes to the Trash only after two confirmations.
 
-The app's interface is in Czech. The main menu items are translated in this README.
+**English and Czech.** Claude++ follows the language of macOS; pick another one in the menu (**Language**). Its windows follow the
+light or dark mode of macOS, or the one you pick (**Appearance**).
 
 ## Install
 
 You need macOS 14 or newer and [Claude Desktop](https://claude.ai/download). Apple silicon and Intel.
 
-1. Download `Claude++-<version>.dmg` from [Releases](https://github.com/CzechPrint3D/claude-plus-plus/releases), open it and drag Claude++ to
-   Applications. If you have an older version, quit it first (menu bar icon > **Ukončit Claude++**) and choose Replace. Profiles and
-   settings are kept.
-2. Open Claude++. On first launch macOS says it cannot verify the app, because it is ad-hoc signed and not notarized. Click Done.
-3. Open **System Settings > Privacy & Security**, scroll down and click **Open Anyway** next to "Claude++". Needed once.
-   In Terminal the same is `xattr -dr com.apple.quarantine /Applications/Claude++.app`.
-4. The Claude++ icon appears in the menu bar.
+**One command** (installs, or updates any older version, including 1.2.0 and older that cannot update themselves):
 
-**Add an account:** menu bar icon > **Správa profilů…** (Manage profiles) > **Přidat profil** (Add profile), choose a name and a color. The
+```sh
+curl -fsSL https://raw.githubusercontent.com/CzechPrint3D/claude-plus-plus/main/install.sh | sh
+```
+
+The [script](install.sh) downloads the latest release, checks its SHA-256 against GitHub, checks the app inside, replaces Claude++ (only
+Claude++, Claude keeps running) and starts it. Profiles and settings are kept.
+
+**With an AI agent** (Claude Code, Claude Desktop, Codex, Cursor…): ask it
+
+> Install Claude++ on this Mac, or update it, and help me set it up. Follow
+> https://github.com/CzechPrint3D/claude-plus-plus/blob/main/docs/agent-guide.md
+
+The [agent guide](docs/agent-guide.md) tells it every step and what it must never touch.
+
+**By hand:** download `Claude++-<version>.dmg` from [Releases](https://github.com/CzechPrint3D/claude-plus-plus/releases), open it and
+drag Claude++ to Applications (quit an older Claude++ first and choose Replace). On first launch macOS says it cannot verify the app,
+because it is ad-hoc signed and not notarized: click Done, then **System Settings > Privacy & Security > Open Anyway** next to
+"Claude++". Needed once.
+
+The Claude++ icon appears in the menu bar. From then on Claude++ offers its own updates.
+
+**Add an account:** menu bar icon > **Manage Profiles…** > **Add Profile**, choose a name and a color. The
 profile opens in its own Claude window. Sign in there with e-mail and type the code from the e-mail into that window.
 
-**Launch at login:** **Spouštět po přihlášení do macOS** in the menu.
+**Launch at login:** **Open at Login** in the menu.
+
+## Command line
+
+The app's executable also takes commands, for you or an AI agent (`/Applications/Claude++.app/Contents/MacOS/ClaudePlusPlus`):
+
+| Command | What it does |
+|---|---|
+| `--list [--json]` | profiles, running state, account domain, settings |
+| `--add-profile NAME [--color C] [--shared-code-settings]` | new profile (with its own Claude Code settings unless told otherwise) |
+| `--rename PROFILE NEW_NAME`, `--set-color PROFILE C` | rename, recolor (`#RRGGBB` or orange, blue, green, purple, pink, yellow, teal, red, brown, gray) |
+| `--remove-profile PROFILE` | remove it from Claude++, keeping its data |
+| `--open PROFILE` | bring to front or start, for example to sign in |
+| `--account-color LABEL C DOMAIN[,DOMAIN]`, `--remove-account-color LABEL` | color by e-mail domain |
+| `--launch-at-login on\|off\|status`, `--offer-updates on\|off\|status` | settings |
+| `--language auto\|en\|cs\|status`, `--appearance auto\|light\|dark\|status` | language and appearance of the app |
+| `--update [--no-launch]` | install the latest Claude++ from GitHub now (verified) |
+| `--diagnose`, `--claude-changelog [YYYY-MM-DD]`, `--check-self-update` | checks |
+| `--notification-clicks [LOGFILE]` | notification clicks that reached a profile without that session, and the profile that has it |
+
+They apply the same checks as the app, and a running Claude++ picks up the changes by itself. A profile's data can be deleted only in the
+app, after two confirmations.
 
 ## Menu
 
 | Item | What it does |
 |---|---|
 | profile names | bring the profile's window to front, or start it; ⌘1–⌘9 |
-| Aktualizovat Clauda na … – restartovat profily… | Update Claude: quit all profiles, install the waiting update, start them again |
-| Přihlásit profil | Sign in a profile: tips, and optionally quit the other instances for Google sign-in |
-| Dokončit přihlášení | Finish sign-in: start again the instances quit for it |
-| Správa profilů… | Manage profiles (⌘,) |
-| Spouštět po přihlášení do macOS | Launch at login |
-| Ukončit Claude++ | Quit |
+| Update Claude to … – Restart Profiles… | quit all profiles, install the waiting Claude update, start them again |
+| Updating Claude – Show Progress… | show the progress window again |
+| Sign In to a Profile | tips, and optionally quit the other instances for Google sign-in |
+| Finish Sign-In … | start again the instances quit for it |
+| Manage Profiles… | add, rename, color, remove profiles (⌘,) |
+| Open at Login | start Claude++ when you log in |
+| Claude++ … Available… | a new Claude++ version is available |
+| Claude++ Updates › Check for Updates, Offer New Versions from GitHub | check now; turn the daily check on or off |
+| Language ›, Appearance › | Automatic (System), English, Čeština; Automatic (System), Light, Dark |
+| Claude++ X.Y.Z (gray) | the installed version |
+| Quit Claude++ | quit (Claude keeps running) |
 
 ## Configuration
 
@@ -74,7 +125,7 @@ profile opens in its own Claude window. Sign in there with e-mail and type the c
 - `dataFolder`: one folder starting with `Claude-` in `~/Library/Application Support`. The default profile (`"id": "default"`) has none.
 - `codeConfigFolder` (optional): one folder starting with `.claude-` in your home folder, passed to Claude as `CLAUDE_CONFIG_DIR`.
 - `accountColors` (optional): a profile signed in with an account from one of the domains always has that color. A new installation has no
-  rules. After editing the file choose **Správa profilů > Další > Znovu načíst konfiguraci** (reload).
+  rules. A running Claude++ reloads the file when it changes.
 - The whole file is checked when it is loaded. An invalid file is never overwritten, and changes are refused until it is fixed.
 
 `claudeplusplus://open?id=<profile id>` brings a profile to front or starts it, for example from Shortcuts. Nothing else can be triggered from
@@ -83,9 +134,10 @@ outside.
 ## Good to know
 
 - **Sign in with e-mail.** Google sign-in returns to Claude through a `claude://` link, and macOS delivers it to only one running instance.
-  For Google, use **Přihlásit profil**: it can quit the other instances for the moment and start them again afterwards.
-- **Notifications.** Clicks on Claude notifications also reach only one instance, so another profile may say the chat is not available. Turn
-  notifications off in the profile you use less.
+  For Google, use **Sign In to a Profile**: it can quit the other instances for the moment and start them again afterwards.
+- **Notifications.** Clicks on Claude notifications also reach only one instance. For Code and Cowork sessions Claude++ then opens the
+  session in the right profile; the profile that got the click stays behind showing that the session is not available. Clicks on other
+  notifications are not forwarded.
 - **Dock and ⌘Tab** show the Claude icon for every instance. A different icon would need a modified Claude.app, which would break its
   signature, its keychain access and updates.
 - **The sessions sidebar** is separate for each profile and account.
@@ -93,7 +145,12 @@ outside.
 
 ## Security and privacy
 
-- **Claude++ sends nothing anywhere.** It has no telemetry and opens no network connection.
+- **Network: three read-only requests, nothing about you.** Once a day Claude++ asks GitHub's public API for the latest release of this
+  repository (`api.github.com`, turn it off in the menu or with `--offer-updates off`). It downloads a new version from GitHub only when you
+  click Install. After a Claude update it reads the public changelog page on `claude.com`. Requests carry only `User-Agent: Claude++/<version>`;
+  no account, e-mail, device id or usage data. There is no telemetry.
+- **Updates of Claude++ are verified:** the DMG must match the SHA-256 GitHub publishes for it, and the app inside must have the right bundle
+  id, version and a valid signature, or nothing is replaced. The same holds for `install.sh`.
 - **It never starts a second Claude on the same data.** Claude does not block that, and it could damage the data. Claude++ reads the
   arguments of running Claude processes and compares folders by their identity (device and inode), so a symbolic link or a different
   letter case cannot fool it. If any Claude process cannot be read, it starts nothing.
@@ -107,7 +164,9 @@ outside.
 - **Environment:** at start Claude++ removes inherited `CLAUDE*` and `ANTHROPIC*` variables, so profiles do not get the account or session
   of the program that started Claude++ (for example a Claude Code session).
 - **Files from other programs** (Claude's update state and log) are read only as regular files of limited size; links, pipes and paths
-  outside Claude's update folder are ignored.
+  outside Claude's update folder are ignored. To forward notification clicks it reads the new lines of `~/Library/Logs/Claude/main.log`
+  and the file names in each running profile's `claude-code-sessions` folder, never their contents, and sends only the link
+  `claude://code/continue?session=local_<id>` (checked to be a session id) to that one Claude process.
 - **Signed ad hoc with the hardened runtime**, so other programs cannot load code into Claude++ and use its permission to send Claude the
   "reopen window" event. The app is not notarized, so macOS asks you to allow it once. You can build it yourself from this repository
   instead.
@@ -122,6 +181,8 @@ Found a security problem? See [SECURITY.md](SECURITY.md).
 | "Some Claude instance cannot be recognized, nothing is started" | A Claude process is just quitting. Try again in a few seconds. |
 | The chat is "not available" after clicking a notification | The click reached another profile, see *Notifications* above. |
 | A profile does not start after an update | Open it from the menu. Please report it in the [issues](https://github.com/CzechPrint3D/claude-plus-plus/issues). |
+| A profile does not quit during "Update Claude" | Claude accepted the quit but keeps running (often waiting for its Cowork virtual machine). Answer it if it asks something, otherwise click **Force Quit** next to the profile. |
+| Claude++ 1.2.0 or older | Run the one-command install above; it updates and keeps everything. |
 
 ## Build
 
@@ -130,11 +191,12 @@ macOS 14+ and Xcode or the Command Line Tools (`xcode-select --install`). No thi
 ```sh
 ./build.sh              # build (Apple silicon + Intel), install to ~/Applications and launch
 ./build.sh --no-launch  # the same without launching
-./build.sh --dist       # DMG and zips in ../Pro kolegy/
+./build.sh --dist       # release DMG in ./dist
 ```
 
 The build draws the app icon from your installed Claude.app, so Claude Desktop must be installed. `ClaudePlusPlus --diagnose` prints the
-running instances and a waiting Claude update. Comments in the source are in Czech.
+running instances and a waiting Claude update. Translations are in `Resources/<language>.lproj`; the English texts in the code
+are the keys.
 
 ```sh
 git config core.hooksPath tools/hooks

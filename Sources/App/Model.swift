@@ -1,18 +1,18 @@
 import AppKit
 
-/// Jeden profil = jedna datová složka Clauda (a volitelně vlastní konfigurace záložky Code).
+/// One profile = one Claude data folder (and optionally its own Claude Code settings).
 struct Profile: Codable, Identifiable, Equatable, Hashable {
     static let defaultID = "default"
 
     var id: String
     var name: String
-    /// Barva jako "#RRGGBB".
+    /// Color as "#RRGGBB".
     var color: String
-    /// Název složky v ~/Library/Application Support (např. "Claude-Prace").
-    /// `nil` = výchozí Claude bez parametru; jeho data se nikdy nemění.
+    /// Folder name in ~/Library/Application Support (e.g. "Claude-Work").
+    /// `nil` = the default Claude without arguments; its data is never changed.
     var dataFolder: String?
-    /// Název složky v domovské složce (např. ".claude-prace") předávané jako CLAUDE_CONFIG_DIR.
-    /// `nil` = sdílené ~/.claude.
+    /// Folder name in the home folder (e.g. ".claude-work") passed as CLAUDE_CONFIG_DIR.
+    /// `nil` = the shared ~/.claude.
     var codeConfigFolder: String?
 
     var isDefault: Bool { id == Profile.defaultID }
@@ -29,11 +29,11 @@ struct Profile: Codable, Identifiable, Equatable, Hashable {
     var nsColor: NSColor { NSColor(hex: color) ?? .systemOrange }
 
     static func makeDefault() -> Profile {
-        Profile(id: defaultID, name: "Výchozí", color: Palette.claudeOrange, dataFolder: nil, codeConfigFolder: nil)
+        Profile(id: defaultID, name: AppSettings.interfaceString("Default"), color: Palette.claudeOrange, dataFolder: nil, codeConfigFolder: nil)
     }
 }
 
-/// Pravidlo barvy podle domény přihlášeného účtu (má přednost před barvou profilu).
+/// Color rule based on the signed-in account's domain (takes precedence over the profile color).
 struct AccountColorRule: Codable, Equatable, Hashable {
     var label: String
     var domains: [String]
@@ -49,7 +49,7 @@ struct AccountColorRule: Codable, Equatable, Hashable {
 struct ProfilesFile: Codable {
     var version: Int
     var profiles: [Profile]
-    /// `nil` (chybí v souboru) nebo `[]` = žádná pravidla. Pravidla zapsaná staršími verzemi zůstávají.
+    /// `nil` (missing from the file) or `[]` = no rules. Rules written by older versions are kept.
     var accountColors: [AccountColorRule]?
 
     init(version: Int = 1, profiles: [Profile], accountColors: [AccountColorRule]?) {
@@ -66,27 +66,27 @@ struct ProfilesFile: Codable {
     }
 }
 
-/// Kontrola konfigurace (při načtení souboru i při změnách z aplikace).
+/// Configuration checks (when loading the file and when making changes from the app).
 enum Validation {
     static let maxNameLength = 40
 
     static func nameError(_ raw: String) -> String? {
         let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if name.isEmpty { return "Název nesmí být prázdný." }
-        if name.count > maxNameLength { return "Název může mít nejvýš \(maxNameLength) znaků." }
+        if name.isEmpty { return String(localized: "The name can’t be empty.") }
+        if name.count > maxNameLength { return String(localized: "The name can be at most \(String(maxNameLength)) characters long.") }
         if name.rangeOfCharacter(from: CharacterSet(charactersIn: "/:").union(.controlCharacters)) != nil {
-            return "Název nesmí obsahovat / ani :."
+            return String(localized: "The name can’t contain / or :.")
         }
         return nil
     }
 
-    /// Jedna složka „Claude-…“ přímo v Application Support (nikdy výchozí „Claude“).
+    /// A single “Claude-…” folder directly in Application Support (never the default “Claude”).
     static func isValidDataFolder(_ folder: String?) -> Bool {
         guard let folder else { return false }
         return folder.hasPrefix("Claude-") && folder.count > 7 && folder.count <= 80 && isSingleComponent(folder)
     }
 
-    /// Jedna složka „.claude-…“ přímo v domovské složce (nikdy výchozí „.claude“).
+    /// A single “.claude-…” folder directly in the home folder (never the default “.claude”).
     static func isValidCodeFolder(_ folder: String) -> Bool {
         folder.hasPrefix(".claude-") && folder.count > 8 && folder.count <= 80 && isSingleComponent(folder)
     }
@@ -98,39 +98,39 @@ enum Validation {
 
     static func isValidColor(_ hex: String) -> Bool { NSColor(hex: hex) != nil }
 
-    /// Chyby v souboru s profily (prázdné = v pořádku).
+    /// Errors in the profiles file (empty = OK).
     static func problems(in file: ProfilesFile) -> [String] {
         var errors: [String] = []
         var ids = Set<String>(), names = Set<String>(), data = Set<String>(), code = Set<String>()
         for p in file.profiles {
-            let label = "„\(p.name)“"
-            if p.id.isEmpty || !ids.insert(p.id).inserted { errors.append("Profil \(label) má prázdné nebo opakované id.") }
-            if let e = nameError(p.name) { errors.append("Profil \(label): \(e)") }
+            let label = p.name
+            if p.id.isEmpty || !ids.insert(p.id).inserted { errors.append(String(localized: "Profile “\(label)” has an empty or duplicate id.")) }
+            if let e = nameError(p.name) { errors.append(String(localized: "Profile “\(label)”: \(e)")) }
             if !names.insert(ClaudeControl.folded(p.name.trimmingCharacters(in: .whitespaces))).inserted {
-                errors.append("Název \(label) je použitý dvakrát.")
+                errors.append(String(localized: "The name “\(label)” is used twice."))
             }
-            if !isValidColor(p.color) { errors.append("Profil \(label) má neplatnou barvu (čekám #RRGGBB).") }
+            if !isValidColor(p.color) { errors.append(String(localized: "Profile “\(label)” has an invalid color (expected #RRGGBB).")) }
             if p.isDefault {
                 if p.dataFolder != nil || p.codeConfigFolder != nil {
-                    errors.append("Výchozí profil nesmí mít dataFolder ani codeConfigFolder.")
+                    errors.append(String(localized: "The default profile can’t have a dataFolder or codeConfigFolder."))
                 }
                 continue
             }
             if !isValidDataFolder(p.dataFolder) {
-                errors.append("Profil \(label) má neplatnou datovou složku (jedna složka začínající „Claude-“).")
+                errors.append(String(localized: "Profile “\(label)” has an invalid data folder (expected a single folder starting with “Claude-”)."))
             } else if !data.insert(ClaudeControl.folded(p.dataFolder!)).inserted {
-                errors.append("Datovou složku \(p.dataFolder!) používají dva profily.")
+                errors.append(String(localized: "Two profiles use the data folder \(p.dataFolder!)."))
             }
             if let c = p.codeConfigFolder {
                 if !isValidCodeFolder(c) {
-                    errors.append("Profil \(label) má neplatnou složku Code (jedna složka začínající „.claude-“).")
+                    errors.append(String(localized: "Profile “\(label)” has an invalid Code folder (expected a single folder starting with “.claude-”)."))
                 } else if !code.insert(ClaudeControl.folded(c)).inserted {
-                    errors.append("Složku Code \(c) používají dva profily.")
+                    errors.append(String(localized: "Two profiles use the Code folder \(c)."))
                 }
             }
         }
         for rule in file.accountColors ?? [] where !isValidColor(rule.color) || rule.domains.isEmpty {
-            errors.append("Pravidlo barvy „\(rule.label)“ musí mít domény a barvu #RRGGBB.")
+            errors.append(String(localized: "Color rule “\(rule.label)” must have domains and a #RRGGBB color."))
         }
         return errors
     }
@@ -145,7 +145,7 @@ enum Paths {
     static let userApplications = home.appendingPathComponent("Applications", isDirectory: true)
     static let defaultCodeConfig = home.appendingPathComponent(".claude", isDirectory: true)
 
-    /// Zkrátí domovskou složku na ~ pro zobrazení.
+    /// Shortens the home folder to ~ for display.
     static func tilde(_ path: String) -> String {
         let h = home.path
         return path.hasPrefix(h) ? "~" + path.dropFirst(h.count) : path
@@ -156,20 +156,20 @@ enum Palette {
     static let claudeOrange = "#D97757"
     static let brandOrange = "#FA6831"
     static let colors: [(name: String, hex: String)] = [
-        ("Oranžová", brandOrange),
-        ("Claude oranžová", claudeOrange),
-        ("Modrá", "#3B82F6"),
-        ("Zelená", "#22A06B"),
-        ("Fialová", "#8B5CF6"),
-        ("Růžová", "#E5487D"),
-        ("Žlutá", "#E5A50A"),
-        ("Tyrkysová", "#14B8A6"),
-        ("Červená", "#E5484D"),
-        ("Hnědá", "#A16207"),
-        ("Šedá", "#6B7280"),
+        (String(localized: "Orange"), brandOrange),
+        (String(localized: "Claude Orange"), claudeOrange),
+        (String(localized: "Blue"), "#3B82F6"),
+        (String(localized: "Green"), "#22A06B"),
+        (String(localized: "Purple"), "#8B5CF6"),
+        (String(localized: "Pink"), "#E5487D"),
+        (String(localized: "Yellow"), "#E5A50A"),
+        (String(localized: "Teal"), "#14B8A6"),
+        (String(localized: "Red"), "#E5484D"),
+        (String(localized: "Brown"), "#A16207"),
+        (String(localized: "Gray"), "#6B7280"),
     ]
 
-    /// Barva pro nový profil: první nepoužitá, mimo oranžové (Claude a typická barva pravidla účtu).
+    /// Color for a new profile: the first unused one, skipping the oranges (Claude's and the typical account rule color).
     static func firstUnused(in profiles: [Profile]) -> String {
         let used = Set(profiles.map { $0.color.uppercased() })
         let reserved: Set<String> = [brandOrange.uppercased(), claudeOrange.uppercased()]
@@ -179,7 +179,7 @@ enum Palette {
 }
 
 enum Slug {
-    /// "Práce – Klient" → "Prace-Klient"
+    /// "Work – Client" → "Work-Client"
     static func make(_ name: String) -> String {
         let latin = name.applyingTransform(.toLatin, reverse: false) ?? name
         let folded = latin.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US"))
@@ -195,7 +195,7 @@ enum Slug {
             }
         }
         while out.hasSuffix("-") { out.removeLast() }
-        return out.isEmpty ? "Profil" : String(out.prefix(40))
+        return out.isEmpty ? "Profile" : String(out.prefix(40))
     }
 }
 
