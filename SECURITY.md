@@ -12,4 +12,5 @@ Only the latest version is supported. What Claude++ does and does not touch is d
 - the full e-mail address of an account being stored or logged,
 - an update of Claude++ (in the app or with `install.sh`) installing anything that does not match the SHA-256 GitHub publishes,
 - forwarding a notification click sending anything other than a session link to a running Claude process, or starting anything,
+- the notification-click watcher (`log stream`) reading anything beyond `usernoted`'s lines about Claude notification clicks,
 - a command (`--add-profile` and others) or an agent following [the agent guide](docs/agent-guide.md) changing data it must not touch.

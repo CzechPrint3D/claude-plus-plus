@@ -51,7 +51,7 @@ enum CLI {
     /// Every option Claude++ understands; anything else starting with "--" is an error (exit code 2).
     static let knownOptions: Set<String> = commands.union([
         "--json", "--color", "--shared-code-settings", "--no-launch", "--diagnose", "--check-self-update", "--download",
-        "--claude-changelog", "--follow", "--forward", "--render-update-preview", "--render-ui-preview", "--render-app-icon", "--render-previews",
+        "--claude-changelog", "--follow", "--forward", "--front", "--render-update-preview", "--render-ui-preview", "--render-app-icon", "--render-previews",
     ])
     /// Options followed by a value (the value isn't a positional argument).
     private static let optionsWithValue: Set<String> = ["--color", "--download", "--follow"]
@@ -162,7 +162,7 @@ enum CLI {
                 print("Appearance: \(AppSettings.appearance.rawValue)" + (changed ? " (applies when Claude++ starts again)" : ""))
             case "--notification-clicks":
                 notificationClicks(file: positional.first, follow: option("--follow").flatMap(Double.init),
-                                   forward: rest.contains("--forward"))
+                                   forward: rest.contains("--forward"), front: rest.contains("--front"))
             case "--update":
                 guard !ProfileStore.updateRunningElsewhere else {
                     throw AppError("Claude++ is updating Claude right now. Run --update again when that finishes.")
@@ -182,7 +182,17 @@ enum CLI {
     /// A Claude++ running from the same place is quit first (Claude and its profiles keep running).
     /// Lists misrouted notification clicks (or follows the log for a while); `--forward` sends the last one
     /// (or, when following, each one) to the profile that has the session, as the app does.
-    private static func notificationClicks(file: String?, follow: Double?, forward: Bool) {
+    private static func notificationClicks(file: String?, follow: Double?, forward: Bool, front: Bool) {
+        if front, let seconds = follow {
+            // the front guard of the app, for a while (test): prints each click and each correction
+            let guardian = NotificationFrontGuard.shared
+            guardian.report = { print($0) }
+            guardian.start()
+            print("Watching notification clicks for \(Int(seconds)) s...")
+            RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+            guardian.stop()
+            return
+        }
         let store = ProfileStore.shared
         store.refresh()
         let files = file.map { [URL(fileURLWithPath: $0)] } ?? NotificationClicks.allLogFiles()

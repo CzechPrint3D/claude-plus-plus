@@ -164,6 +164,8 @@ final class NotificationClickRouter {
     private var parser = NotificationClicks.Parser()
     private var timer: Timer?
     private var recent: [String: Date] = [:]
+    /// The last profile a session link went to (the front guard leaves that one in front).
+    private(set) var lastSent: (pid: pid_t, at: Date)?
 
     func start() {
         guard timer == nil else { return }
@@ -192,7 +194,133 @@ final class NotificationClickRouter {
             return
         }
         recent[d.sessionID] = Date()
+        lastSent = (owner.pid, Date())
         log.notice("Notification click reached another profile; opening the session in \(store.label(forDataPath: owner.dataPath), privacy: .public) (pid \(owner.pid))")
         ClaudeControl.open(link: NotificationClicks.link(for: d.sessionID), in: owner.app)
+    }
+}
+
+/// The other half of a notification click: macOS delivers the click to one Claude process, then brings "Claude" to front
+/// by its path (`usernoted`: "Bringing app … front for response with URL: file:///Applications/Claude.app/"), and that can
+/// pick another instance, whose window then covers the right one. Claude++ reads `usernoted`'s line naming the process that
+/// got the click ("Notifying UserNotifications client com.anthropic.claudefordesktop:<pid> about response") and, if another
+/// Claude instance comes to front within two seconds, brings the right one back – once per click.
+///
+/// It reads only those lines (`log stream` with a predicate). Without an administrator account `log stream` doesn't run and
+/// this simply does nothing.
+@MainActor
+final class NotificationFrontGuard {
+    static let shared = NotificationFrontGuard()
+    static let predicate = "process == \"usernoted\" AND eventMessage BEGINSWITH \"Notifying UserNotifications client \(ClaudeControl.bundleID):\""
+    /// Called with a message for each step (the command line prints them).
+    var report: ((String) -> Void)?
+    private var stream: Process?
+    private var buffer = Data()
+    private var click: (pid: pid_t, until: Date, handled: Bool)?
+    private var observer: NSObjectProtocol?
+    private var restarts = 0
+    private var stopping = false
+
+    func start() {
+        guard stream == nil else { return }
+        // `log stream` would otherwise outlive Claude++ until its next line
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { NotificationFrontGuard.shared.stop() }
+        }
+        observer = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            Task { @MainActor in NotificationFrontGuard.shared.activated(app) }
+        }
+        launch()
+    }
+
+    private func launch() {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/log")
+        p.arguments = ["stream", "--style", "compact", "--predicate", Self.predicate]
+        p.qualityOfService = .utility
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        pipe.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            guard !data.isEmpty else { handle.readabilityHandler = nil; return }
+            Task { @MainActor in NotificationFrontGuard.shared.consume(data) }
+        }
+        p.terminationHandler = { _ in
+            Task { @MainActor in NotificationFrontGuard.shared.streamEnded() }
+        }
+        do {
+            try p.run()
+            stream = p
+            log.notice("Watching notification clicks so the profile that gets one stays in front")
+        } catch {
+            log.error("Can't read notification clicks: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    func stop() {
+        stopping = true
+        stream?.terminate()
+        stream = nil
+    }
+
+    private func streamEnded() {
+        stream = nil
+        guard !stopping else { return }
+        restarts += 1
+        guard restarts <= 5 else {
+            log.error("Stopped watching notification clicks (log stream keeps ending; an account without administrator rights?)")
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { MainActor.assumeIsolated { NotificationFrontGuard.shared.launch() } }
+    }
+
+    private func consume(_ data: Data) {
+        buffer.append(data)
+        if buffer.count > 1 << 20 { buffer = Data() }
+        while let newline = buffer.firstIndex(of: 0x0A) {
+            let line = String(decoding: buffer[buffer.startIndex..<newline], as: UTF8.self)
+            buffer = Data(buffer[buffer.index(after: newline)...])
+            if let pid = Self.clickedPID(in: line) { clicked(pid) }
+        }
+    }
+
+    /// The process `usernoted` delivered a click to, from its log line.
+    nonisolated static func clickedPID(in line: String) -> pid_t? {
+        let marker = "Notifying UserNotifications client \(ClaudeControl.bundleID):"
+        guard let r = line.range(of: marker), line.contains("about response") else { return nil }
+        let digits = line[r.upperBound...].prefix { $0.isNumber }
+        guard !digits.isEmpty, digits.count < 8 else { return nil }
+        return pid_t(digits)
+    }
+
+    private func clicked(_ pid: pid_t) {
+        guard let app = NSRunningApplication(processIdentifier: pid), ClaudeControl.isClaude(app) else { return }
+        click = (pid, Date().addingTimeInterval(2), false)
+        report?("notification click delivered to pid \(pid)")
+        // macOS brings an instance to front a few milliseconds later; check after it, and again on each activation
+        for delay in [0.3, 1.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                MainActor.assumeIsolated { NotificationFrontGuard.shared.activated(NSWorkspace.shared.frontmostApplication) }
+            }
+        }
+    }
+
+    private func activated(_ front: NSRunningApplication?) {
+        guard let c = click, !c.handled, Date() < c.until, let front, ClaudeControl.isClaude(front),
+              front.processIdentifier != c.pid else { return }
+        // a session link Claude++ just sent (a click that reached a profile without the session) decides the front itself
+        if let sent = NotificationClickRouter.shared.lastSent, sent.pid == front.processIdentifier,
+           Date().timeIntervalSince(sent.at) < 3 { return }
+        guard let right = NSRunningApplication(processIdentifier: c.pid), !right.isTerminated else { return }
+        click?.handled = true
+        let store = ProfileStore.shared
+        store.refresh()
+        let name = store.instances.first { $0.pid == c.pid }.map { store.label(forDataPath: $0.dataPath) } ?? "pid \(c.pid)"
+        log.notice("macOS brought another Claude instance to front after a notification click; bringing back \(name, privacy: .public)")
+        report?("pid \(front.processIdentifier) came to front instead; bringing back \(name)")
+        ClaudeControl.bringToFront(right)
     }
 }

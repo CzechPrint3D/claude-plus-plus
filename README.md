@@ -28,7 +28,8 @@ signing out. A small menu bar app that starts and switches between Claude profil
   [changelog](https://claude.com/changelog?surface=desktop) since your previous update (Anthropic publishes no notes per version).
 - **Notification clicks reach the right profile.** macOS hands a click on a Claude notification to any running instance, so a profile
   could open a session it does not have ("not available"). Claude++ notices it in Claude's log within a second and opens the session in
-  the profile that has it.
+  the profile that has it. When macOS delivers the click to the right profile but then brings another Claude window to front, Claude++
+  brings the right one back.
 - **Updates itself.** Claude++ checks GitHub once a day and offers a new version with its release notes. It installs it only when you
   click Install, verifies it and restarts itself; the Claude windows keep running.
 - **Set up by an AI agent or from the command line.** `ClaudePlusPlus --add-profile`, `--list` and other commands, see below.
@@ -166,7 +167,9 @@ outside.
 - **Files from other programs** (Claude's update state and log) are read only as regular files of limited size; links, pipes and paths
   outside Claude's update folder are ignored. To forward notification clicks it reads the new lines of `~/Library/Logs/Claude/main.log`
   and the file names in each running profile's `claude-code-sessions` folder, never their contents, and sends only the link
-  `claude://code/continue?session=local_<id>` (checked to be a session id) to that one Claude process.
+  `claude://code/continue?session=local_<id>` (checked to be a session id) to that one Claude process. To keep the right profile in
+  front it runs `log stream` limited to the `usernoted` line naming the Claude process that got a notification click (only on an
+  administrator account; otherwise it skips this).
 - **Signed ad hoc with the hardened runtime**, so other programs cannot load code into Claude++ and use its permission to send Claude the
   "reopen window" event. The app is not notarized, so macOS asks you to allow it once. You can build it yourself from this repository
   instead.

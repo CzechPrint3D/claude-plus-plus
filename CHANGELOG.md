@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.1 (2026-12-17)
+
+- **The profile that gets a notification click stays in front.** macOS delivers the click to the right Claude instance, which opens
+  the session, but then brings "Claude" to front by its path and may pick another instance, whose window covers the right one. Claude++
+  sees in the system log which instance got the click and brings it back to front. Needs an administrator account (`log stream`).
+
 ## 1.3.0 (2026-12-17)
 
 - **Update progress window.** "Update Claude" shows each step (quitting the profiles, installing, starting them again), each profile's

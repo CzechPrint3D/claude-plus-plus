@@ -153,6 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             SelfUpdate.showInstalledNotesIfNeeded()
             ProfileStore.shared.startConfigWatcher()
             NotificationClickRouter.shared.start()
+            NotificationFrontGuard.shared.start()
             if UserDefaults.standard.bool(forKey: ProfileStore.welcomePendingKey) {
                 UserDefaults.standard.removeObject(forKey: ProfileStore.welcomePendingKey)
                 Alerts.info(String(localized: "Claude++ is in the menu bar"),
