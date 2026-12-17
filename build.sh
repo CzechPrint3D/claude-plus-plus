@@ -61,6 +61,10 @@ NEW="$DEST_DIR/.$APP_NAME.new.app"
 rm -rf "$NEW"
 ditto "$APP" "$NEW"
 if pgrep -x ClaudePlusPlus >/dev/null; then
+  # its notification-click watcher (log stream) too; older builds would leave it running after a kill
+  for p in $(pgrep -x ClaudePlusPlus); do
+    ps -axo pid=,ppid=,command= | awk -v pp="$p" '$2 == pp && $3 == "/usr/bin/log" && $4 == "stream" { print $1 }' | xargs kill 2>/dev/null || true
+  done
   pkill -x ClaudePlusPlus || true
   for _ in {1..50}; do pgrep -x ClaudePlusPlus >/dev/null || break; sleep 0.1; done
 fi

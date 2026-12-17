@@ -4,8 +4,26 @@ import SwiftUI
 
 @main
 enum Entry {
+    private static var signalSources: [DispatchSourceSignal] = []
+
+    /// `install.sh`, `build.sh` and `kill` end Claude++ with a signal, which skips the normal quit; stop the helper
+    /// process (`log stream`) first so that nothing is left running.
+    private static func stopCleanlyOnSignals() {
+        for sig in [SIGTERM, SIGINT, SIGHUP] {
+            signal(sig, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            source.setEventHandler {
+                MainActor.assumeIsolated { NotificationFrontGuard.shared.stop() }
+                exit(0)
+            }
+            source.resume()
+            signalSources.append(source)
+        }
+    }
+
     static func main() {
         sanitizeEnvironment()
+        stopCleanlyOnSignals()
         let args = CommandLine.arguments
         // commands and checks always answer in English (for agents and scripts), whatever the app's language
         if args.dropFirst().contains(where: { $0.hasPrefix("--") && $0 != "--render-update-preview" && $0 != "--render-ui-preview" }) {
@@ -82,13 +100,24 @@ enum Entry {
             exit(failed ? 1 : 0)
         }
         if let i = args.firstIndex(of: "--render-update-preview"), i + 1 < args.count {
-            MainActor.assumeIsolated { UpdatePreview.render(to: URL(fileURLWithPath: args[i + 1])) }
+            let dir = URL(fileURLWithPath: args[i + 1], isDirectory: true)
+            guard (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil else {
+                FileHandle.standardError.write(Data("Error: can't create the folder \(dir.path).\n".utf8))
+                exit(1)
+            }
+            MainActor.assumeIsolated { UpdatePreview.render(to: dir) }
             exit(0)
         }
         // setup commands (for agents and Terminal): ClaudePlusPlus --help
         if let code = MainActor.assumeIsolated({ CLI.run(args) }) { exit(code) }
         if let i = args.firstIndex(of: "--render-ui-preview"), i + 1 < args.count {
-            MainActor.assumeIsolated { UIPreview.render(to: URL(fileURLWithPath: args[i + 1])) }
+            let dir = URL(fileURLWithPath: args[i + 1], isDirectory: true)
+            guard (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil else {
+                FileHandle.standardError.write(Data("Error: can't create the folder \(dir.path).\n".utf8))
+                exit(1)
+            }
+            MainActor.assumeIsolated { UIPreview.render(to: dir) }
+            print("Previews written to \(dir.path)")
             exit(0)
         }
         ClaudePlusPlusApp.main()

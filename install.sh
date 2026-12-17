@@ -122,7 +122,10 @@ EXE="$TARGET/Contents/MacOS/ClaudePlusPlus"
 pids() { ps -axo pid=,comm= | awk -v p="$EXE" '{ pid = $1; sub(/^ *[0-9]+ /, ""); if ($0 == p) print pid }'; }
 if [ -n "$(pids)" ]; then
   say "Quitting the running Claude++ (Claude and its profiles keep running)..."
+  # its notification-click watcher (log stream); versions 1.3.1 and 1.3.2 would leave it running after a kill
+  helpers=$(for p in $(pids); do ps -axo pid=,ppid=,command= | awk -v pp="$p" '$2 == pp && $3 == "/usr/bin/log" && $4 == "stream" { print $1 }'; done)
   kill $(pids) 2>/dev/null || true
+  [ -n "$helpers" ] && kill $helpers 2>/dev/null || true
   i=0; while [ -n "$(pids)" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
   [ -z "$(pids)" ] || fail "Claude++ did not quit. Quit it from its menu and run this again."
 fi

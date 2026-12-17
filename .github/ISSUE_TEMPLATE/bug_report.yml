@@ -28,6 +28,6 @@ body:
     id: versions
     attributes:
       label: Claude++ and Claude Desktop versions
-      placeholder: Claude++ 1.3.0, Claude 19.9903.1
+      placeholder: Claude++ 1.3.3, Claude 19.28495.1
     validations:
       required: true

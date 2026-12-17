@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.3 (2026-12-17)
+
+- The notification-click watcher (`log stream`) no longer outlives Claude++ when it is ended by a signal (`install.sh`, `build.sh`,
+  `kill`) or crashes: Claude++ stops it on SIGTERM, SIGINT and SIGHUP, and it runs under a small shell that ends it within two seconds
+  of Claude++ being gone. `install.sh` and `build.sh` also stop the watcher of the older version they replace.
+- The watcher's restart limit counts only endings in quick succession.
+- `--render-ui-preview` and `--render-update-preview` create the folder, or say why they can't.
+- The bug report form suggests a current version.
+
 ## 1.3.2 (2026-12-17)
 
 - **No "This session couldn't be found" left behind.** When a notification click reaches a profile without that session, Claude++

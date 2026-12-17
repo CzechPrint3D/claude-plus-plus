@@ -279,6 +279,7 @@ final class NotificationFrontGuard {
     private var observer: NSObjectProtocol?
     private var restarts = 0
     private var stopping = false
+    private var startedAt = Date()
 
     func start() {
         guard stream == nil else { return }
@@ -294,10 +295,21 @@ final class NotificationFrontGuard {
         launch()
     }
 
+    /// `log stream` runs under a small shell that ends it as soon as Claude++ is gone, also after a crash or `kill -9`,
+    /// when Claude++ itself can't stop it.
+    static let watchdog = """
+        p=$1; pred=$2
+        /usr/bin/log stream --style compact --predicate "$pred" & c=$!
+        trap 'kill "$c" 2>/dev/null; exit 0' TERM INT HUP
+        while kill -0 "$p" 2>/dev/null && kill -0 "$c" 2>/dev/null; do sleep 2; done
+        kill "$c" 2>/dev/null
+        wait "$c" 2>/dev/null
+        """
+
     private func launch() {
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/log")
-        p.arguments = ["stream", "--style", "compact", "--predicate", Self.predicate]
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", Self.watchdog, "sh", String(getpid()), Self.predicate]
         p.qualityOfService = .utility
         let pipe = Pipe()
         p.standardOutput = pipe
@@ -313,6 +325,7 @@ final class NotificationFrontGuard {
         do {
             try p.run()
             stream = p
+            startedAt = Date()
             log.notice("Watching notification clicks so the profile that gets one stays in front")
         } catch {
             log.error("Can't read notification clicks: \(error.localizedDescription, privacy: .public)")
@@ -328,6 +341,7 @@ final class NotificationFrontGuard {
     private func streamEnded() {
         stream = nil
         guard !stopping else { return }
+        if Date().timeIntervalSince(startedAt) > 600 { restarts = 0 }   // count only endings in quick succession
         restarts += 1
         guard restarts <= 5 else {
             log.error("Stopped watching notification clicks (log stream keeps ending; an account without administrator rights?)")
