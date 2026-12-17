@@ -1,4 +1,5 @@
 import AppKit
+import CoreServices
 
 /// Language of the app: follows macOS unless the user picks one.
 enum AppLanguage: String, CaseIterable {
@@ -94,6 +95,22 @@ enum AppSettings {
         case .light: app.appearance = NSAppearance(named: .aqua)
         case .dark: app.appearance = NSAppearance(named: .darkAqua)
         }
+    }
+
+    /// After a new version starts for the first time: a new modification date for the app and a note to the system, so that
+    /// the Dock and Finder show its current icon (they cache icons of apps kept in the Dock; updates by older versions
+    /// replaced the app without telling them).
+    static func refreshIconAfterUpdate() {
+        let key = "iconRefreshedForVersion"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        guard UserDefaults.standard.string(forKey: key) != version else { return }
+        let url = Bundle.main.bundleURL
+        guard url.pathExtension == "app", !url.path.hasPrefix("/Volumes/"), !url.path.contains("/AppTranslocation/"),
+              FileManager.default.isWritableFile(atPath: url.deletingLastPathComponent().path) else { return }
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+        NSWorkspace.shared.noteFileSystemChanged(url.path)
+        LSRegisterURL(url as CFURL, true)
+        UserDefaults.standard.set(version, forKey: key)
     }
 
     /// Quits Claude++ and starts it again from the same place.

@@ -181,6 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         LSRegisterURL(Bundle.main.bundleURL as CFURL, true)
+        AppSettings.refreshIconAfterUpdate()
         MainActor.assumeIsolated {
             ProfileStore.shared.removeLegacyLaunchers()
             AppSettings.applyAppearance()

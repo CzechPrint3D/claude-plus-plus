@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.1 (2026-12-17)
+
+- **The Dock shows the new icon after an update.** The Dock caches the icon of an app kept in it, and updates replaced Claude++
+  without telling it (from 1.3.x to 1.4.0 the old icon stayed until the app was removed from the Dock and added again). Updates in the
+  app and `install.sh` now give Claude++ a new modification date, and a new version does the same when it first starts, with a note to
+  macOS, as the Sparkle updater does.
+
 ## 1.4.0 (2026-12-17)
 
 - **Own icons.** The Claude++ icon, the menu bar icon and the profile icons are now Claude++'s own artwork instead of a recolored

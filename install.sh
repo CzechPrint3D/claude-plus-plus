@@ -136,6 +136,8 @@ if [ -d "$TARGET" ]; then
 else
   mv "$NEW" "$TARGET"
 fi
+# a new modification date makes the Dock and Finder show the new icon (they cache icons of apps kept in the Dock)
+touch "$TARGET"
 say "Installed Claude++ $VERSION to $TARGET."
 
 if [ "$LAUNCH" = 1 ]; then

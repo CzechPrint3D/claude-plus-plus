@@ -207,7 +207,7 @@ enum SelfUpdate {
         i=0; while kill -0 "$pid" 2>/dev/null && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done
         if kill -0 "$pid" 2>/dev/null; then rm -rf "$new"; exit 1; fi   # Claude++ still running: change nothing
         if mv "$target" "$old"; then
-          if mv "$new" "$target"; then rm -rf "$old"; else mv "$old" "$target"; fi
+          if mv "$new" "$target"; then rm -rf "$old"; touch "$target"; else mv "$old" "$target"; fi   # touch: Dock and Finder refresh the icon
         fi
         [ "$4" = 1 ] && open "$target"
         exit 0
