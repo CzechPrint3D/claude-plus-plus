@@ -205,14 +205,17 @@ enum ClaudeNewsWindow {
     }
 
     static func present(_ view: ClaudeNewsView) {
-        let host = NSHostingView(rootView: view)
+        // A hosting controller sizes the window by its content (and keeps resizing it). An NSHostingView with
+        // .preferredContentSize as the content view gave a 0×0 window on macOS 27.3 (21. 12. 2026: the window was invisible).
+        let host = NSHostingController(rootView: view)
         host.sizingOptions = [.preferredContentSize]
         let window = self.window ?? NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 300),
                                              styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = String(localized: "Claude Was Updated")
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
-        window.contentView = host
+        window.contentViewController = host
+        window.setContentSize(host.view.fittingSize)
         if self.window == nil { window.center() }
         self.window = window
         window.orderFrontRegardless()

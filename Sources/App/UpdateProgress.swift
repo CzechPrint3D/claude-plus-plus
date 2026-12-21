@@ -75,10 +75,16 @@ enum UpdateProgressWindow {
     private static var panel: NSPanel?
 
     static func show(_ progress: UpdateProgress) {
+        if let panel, UpdateProgress.current === progress {       // the menu item while the window is open: only to front
+            panel.orderFrontRegardless()
+            return
+        }
         UpdateProgress.current = progress
         let view = UpdateProgressView(progress: progress, onClose: { close() })
-        let host = NSHostingView(rootView: view)
-        host.sizingOptions = [.preferredContentSize]      // the window grows and shrinks with its content
+        // A hosting controller sizes the window by its content (and keeps resizing it). An NSHostingView with
+        // .preferredContentSize as the content view gave a 0×0 window on macOS 27.3 (21. 12. 2026: the window was invisible).
+        let host = NSHostingController(rootView: view)
+        host.sizingOptions = [.preferredContentSize]
         let panel = self.panel ?? NSPanel(contentRect: NSRect(x: 0, y: 0, width: 440, height: 300),
                                           styleMask: [.titled, .closable, .fullSizeContentView],
                                           backing: .buffered, defer: false)
@@ -87,8 +93,9 @@ enum UpdateProgressWindow {
         panel.isReleasedWhenClosed = false
         panel.level = .floating
         panel.hidesOnDeactivate = false
-        panel.contentView = host
-        panel.setContentSize(host.fittingSize)
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]     // also on other desktops and over full-screen Claude
+        panel.contentViewController = host
+        panel.setContentSize(host.view.fittingSize)
         if self.panel == nil, let screen = NSScreen.main?.visibleFrame {
             panel.setFrameTopLeftPoint(NSPoint(x: screen.maxX - panel.frame.width - 24, y: screen.maxY - 24))
         }

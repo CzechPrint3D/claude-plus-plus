@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.2 (2026-12-21)
+
+- **The update windows are visible again on macOS 27.3.** The window with the progress of a Claude update and the window that offers a new
+  version of Claude++ opened with a size of 0 × 0 points, so **Updating Claude – Show Progress…** and **Claude++ … Available…**
+  seemed to do nothing. The updates themselves worked. Both windows, and the one with Claude's news, now get their size in a way that
+  works there too.
+- The progress window of a Claude update is shown on all desktops and over full-screen apps.
+
 ## 1.4.1 (2026-12-17)
 
 - **The Dock shows the new icon after an update.** The Dock caches the icon of an app kept in it, and updates replaced Claude++
