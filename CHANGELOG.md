@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.5.0 (2026-12-21)
+
+- **A menu that shows what is going on.** A waiting Claude update, its progress, a finished update, a new Claude++, a sign-in to finish or an
+  error is now a colored card with buttons at the top of the menu, and a badge in the same color next to the menu bar icon. Before, it was one
+  more line of text among the others.
+- **Chats that wait for you.** When a Claude Code chat asks a question or for a permission in a profile you are not looking at, the menu
+  says so and opens that chat. Profiles also show when a chat is working.
+- **What is left of the limits.** A ring around the profile icon shows what is left of the weekly limit. **Settings › Limits in the Menu** adds
+  the 5-hour limit or turns it off. The value is the last one Claude saved in the profile; an older one is gray, with its age.
+- Profile icons are back in the menu on macOS 27, which hides menu icons unless the app asks for them.
+- Open at Login, Language, Appearance and the Claude++ update options moved to **Settings** in the menu.
+- **What's New** can be opened before a Claude update too.
+- **Smaller:** 2.9 MB instead of 4.4 MB on disk and 1.2 MB instead of 1.9 MB to download.
+- **Lighter and faster:** the helper that watches notification clicks no longer starts a small process every two seconds, the windows with news
+  and updates use no processor time when nothing moves in them, and `--list` takes a fraction of a second.
+- **Reads less:** the account domain only when a color rule, the Manage Profiles window or `--list` needs it, and only one variable from the
+  environment of Claude's processes. Names of profiles and paths are private in the system log.
+- Updates check the prepared copy of the app once more before it replaces the old one, and clean up after a failed installation.
+- `install.sh` does nothing when its download is cut off.
+
 ## 1.4.2 (2026-12-21)
 
 - **The update windows are visible again on macOS 27.3.** The window with the progress of a Claude update and the window that offers a new

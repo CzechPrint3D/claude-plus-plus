@@ -145,24 +145,7 @@ struct ClaudePlusPlusApp: App {
     @StateObject private var store = ProfileStore.shared
 
     var body: some Scene {
-        MenuBarExtra {
-            MenuContent()
-                .environmentObject(store)
-        } label: {
-            // the Claude++ icon in the color of the profile in front, with its name next to it
-            if let front = store.frontProfile {
-                Label {
-                    Text(front.name)
-                } icon: {
-                    Image(nsImage: Icons.menuBar(color: store.effectiveColor(front)))
-                }
-                .labelStyle(.titleAndIcon)
-            } else {
-                Image(nsImage: Icons.menuBar(color: nil))
-            }
-        }
-        .menuBarExtraStyle(.menu)
-
+        // the menu bar icon and its menu are in StatusMenuController (started by AppDelegate)
         Settings {
             ManageView()
                 .environmentObject(store)
@@ -187,6 +170,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AppSettings.applyAppearance()
             SelfUpdate.showInstalledNotesIfNeeded()
             ProfileStore.shared.startConfigWatcher()
+            StatusMenuController.shared.start()
+            ChatActivity.shared.start()
             NotificationClickRouter.shared.start()
             NotificationFrontGuard.shared.start()
             if UserDefaults.standard.bool(forKey: ProfileStore.welcomePendingKey) {
@@ -196,7 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             Click the Claude++ icon in the menu bar (top right). That is where you switch between Claude profiles; \
                             add a profile for another account in Manage Profiles (⌘,). The default profile is your existing Claude.
 
-                            Turn on Open at Login in the same menu.
+                            Turn on Open at Login in the same menu, under Settings.
                             """))
             }
         }

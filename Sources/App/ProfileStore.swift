@@ -5,6 +5,15 @@ import os
 
 let log = Logger(subsystem: "local.ClaudePlusPlus", category: "app")
 
+/// A finished Claude update, for the menu.
+struct FinishedUpdate: Equatable {
+    let from: String
+    let to: String
+    /// What's new is counted from here (when the previous version was installed).
+    let since: Date?
+    let at = Date()
+}
+
 /// Other instances quit for a sign-in that should be reopened afterward.
 /// Saved to disk so it isn't lost even if Claude++ quits.
 struct PendingLogin: Codable, Equatable {
@@ -39,6 +48,15 @@ final class ProfileStore: ObservableObject {
     @Published private(set) var pendingUpdate: PendingUpdate?
     /// “Update Claude” is in progress (profiles aren't opened from the menu meanwhile).
     @Published var isUpdating = false { didSet { writeUpdatingMarker() } }
+    /// A Claude update that has just finished (shown in the menu until the user looks at it, at most an hour).
+    @Published var finishedUpdate: FinishedUpdate? {
+        didSet {
+            guard let at = finishedUpdate?.at else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3600) { [weak self] in
+                if self?.finishedUpdate?.at == at { self?.finishedUpdate = nil }
+            }
+        }
+    }
     /// Newer Claude++ version on GitHub (offered, never installed automatically).
     @Published var selfUpdate: SelfRelease?
     private var selfUpdateTimer: Timer?
@@ -151,7 +169,7 @@ final class ProfileStore: ObservableObject {
            ClaudeUpdate.quitForUpdate(at: Date()),
            !updateQuits.contains(where: { ClaudeControl.sameFolder($0.dataPath, inst.dataPath) }) {
             updateQuits.append((inst.dataPath, inst.codeConfigDir, Date()))
-            log.notice("Instance quit for a Claude update: \(self.label(forDataPath: inst.dataPath), privacy: .public)")
+            log.notice("Instance quit for a Claude update: \(self.label(forDataPath: inst.dataPath), privacy: .private(mask: .hash))")
         }
         if name == NSWorkspace.didTerminateApplicationNotification, let pid, !isUpdating,
            let inst = instances.first(where: { $0.pid == pid }),
@@ -207,7 +225,7 @@ final class ProfileStore: ObservableObject {
                     self.refresh()
                     if self.instances.contains(where: { ClaudeControl.sameFolder($0.dataPath, item.dataPath) }) { continue }
                 }
-                log.notice("Relaunching after Claude update: \(self.label(forDataPath: item.dataPath), privacy: .public)")
+                log.notice("Relaunching after Claude update: \(self.label(forDataPath: item.dataPath), privacy: .private(mask: .hash))")
                 self.launchFolder(item.dataPath, codeConfigDir: item.codeConfigDir)
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
             }
@@ -256,7 +274,7 @@ final class ProfileStore: ObservableObject {
         configBroken = true
         if !profiles.contains(where: \.isDefault) { profiles = [.makeDefault()] }
         lastError = String(localized: "Fix profiles.json, then choose More → Reload Configuration in Manage Profiles. Until then, profiles can’t be changed. Error: \(reason)")
-        log.error("Config broken: \(reason, privacy: .public)")
+        log.error("Config broken: \(reason, privacy: .private)")
     }
 
     func reload() {
@@ -369,6 +387,10 @@ final class ProfileStore: ObservableObject {
     }
 
     func isRunning(_ p: Profile) -> Bool { instance(for: p) != nil }
+    /// The profile was started and its process hasn't appeared yet.
+    func isLaunching(_ p: Profile) -> Bool {
+        launchingSince[ClaudeControl.folded(p.dataPath)].map { Date().timeIntervalSince($0) < 20 } ?? false && !isRunning(p)
+    }
     func isFront(_ p: Profile) -> Bool { frontPID != nil && instance(for: p)?.pid == frontPID }
     var frontProfile: Profile? { profiles.first { isFront($0) } }
 
@@ -385,9 +407,17 @@ final class ProfileStore: ObservableObject {
 
     // MARK: - Accounts and colors
 
-    /// Detects account domains in the background (reads Claude's files), only for profiles whose data changed.
+    /// The Manage Profiles window or a command shows the account domains.
+    var showsAccounts = false
+    /// The account domains asked for by the last `refresh()` are known.
+    private(set) var accountsLoaded = false
+
+    /// Detects account domains in the background (reads Claude's files), only for profiles whose data changed, and only when
+    /// there is a color rule or something shows the accounts.
     private func scheduleAccountUpdate() {
         accountWork?.cancel()
+        guard showsAccounts || !accountRules.isEmpty else { return }
+        accountsLoaded = false
         let items = profiles.map { (id: $0.id, data: $0.dataPath, code: $0.codeConfigPath, isDefault: $0.isDefault) }
         let known = accountSignatures
         let work = DispatchWorkItem {
@@ -413,6 +443,7 @@ final class ProfileStore: ObservableObject {
     }
 
     private func applyAccounts(signatures: [String: String], found: [String: String], cleared: Set<String>) {
+        accountsLoaded = true
         accountSignatures.merge(signatures) { _, new in new }
         for (id, domain) in found where accountDomains[id] != domain {
             accountDomains[id] = domain
@@ -441,7 +472,7 @@ final class ProfileStore: ObservableObject {
         }
         refresh()
         if let inst = instance(for: p) {
-            log.notice("Activating profile \(p.name, privacy: .public) (pid \(inst.pid))")
+            log.notice("Activating profile \(p.name, privacy: .private(mask: .hash)) (pid \(inst.pid))")
             ClaudeControl.bringToFront(inst.app)
             return
         }
@@ -470,8 +501,9 @@ final class ProfileStore: ObservableObject {
             // the first time (folder doesn't exist yet), creates it with a link to the global CLAUDE.md
             prepareCodeConfig(p, linkClaudeMd: !FileManager.default.fileExists(atPath: code))
         }
-        log.notice("Launching profile \(p.name, privacy: .public)")
+        log.notice("Launching profile \(p.name, privacy: .private(mask: .hash))")
         clearError()
+        objectWillChange.send()                    // “starting…” in the menu
         ClaudeControl.launch(dataPath: p.isDefault ? nil : p.dataPath, codeConfigDir: p.codeConfigPath) { [weak self] app, error in
             Task { @MainActor in
                 if error != nil || app?.isTerminated == true { self?.launchingSince[key] = nil }
@@ -617,7 +649,7 @@ final class ProfileStore: ObservableObject {
             for url in targets {
                 do {
                     try FileManager.default.trashItem(at: url, resultingItemURL: nil)
-                    log.notice("Moved to Trash: \(url.path, privacy: .public)")
+                    log.notice("Moved to Trash: \(url.path, privacy: .private)")
                 } catch {
                     failures.append("\(Paths.tilde(url.path)): \(error.localizedDescription)")
                 }
@@ -752,6 +784,6 @@ final class ProfileStore: ObservableObject {
 
     func report(_ message: String) {
         lastError = message
-        log.error("\(message, privacy: .public)")
+        log.error("\(message, privacy: .private)")
     }
 }

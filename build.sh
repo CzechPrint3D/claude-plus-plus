@@ -22,6 +22,9 @@ for ARCH in arm64 x86_64; do
     -parse-as-library -module-name ClaudePlusPlus Sources/App/*.swift -o "$TMP/ClaudePlusPlus-$ARCH"
 done
 lipo -create "$TMP/ClaudePlusPlus-arm64" "$TMP/ClaudePlusPlus-x86_64" -output "$APP/Contents/MacOS/ClaudePlusPlus"
+# names of internal functions are only needed to read crash reports: they take almost half of the program
+cp "$APP/Contents/MacOS/ClaudePlusPlus" "$TMP/ClaudePlusPlus.symbols"
+strip -x "$APP/Contents/MacOS/ClaudePlusPlus"
 
 cp Info.plist "$APP/Contents/Info.plist"
 cp LICENSE "$APP/Contents/Resources/LICENSE.txt"
@@ -46,7 +49,10 @@ if [[ "$MODE" == "--dist" ]]; then
   OUT="$OUTDIR/$APP_NAME-$VERSION.dmg"
   rm -f "$OUT"
   echo "• Creating $OUT…"
-  hdiutil create -volname "$APP_NAME" -srcfolder "$STAGE" -fs HFS+ -format UDZO -quiet "$OUT"
+  # LZMA compression, readable by every macOS Claude++ runs on (10.15 and newer)
+  hdiutil create -volname "$APP_NAME" -srcfolder "$STAGE" -fs HFS+ -format ULMO -quiet "$OUT"
+  # for reading crash reports of this build (atos -o); not part of the release
+  gzip -9 -c "$TMP/ClaudePlusPlus.symbols" > "$OUTDIR/$APP_NAME-$VERSION.symbols.gz"
   shasum -a 256 "$OUT"
   echo "Done: $OUT"
   exit 0

@@ -62,6 +62,7 @@ enum SelfUpdate {
         var request = URLRequest(url: api, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("Claude++/\(userAgentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("en", forHTTPHeaderField: "Accept-Language")       // not the languages of this Mac
         let (data, response) = try await URLSession(configuration: .ephemeral).data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200, data.count < 1_000_000,
               let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -136,6 +137,7 @@ enum SelfUpdate {
     nonisolated static func downloadVerified(_ release: SelfRelease, to folder: URL, userAgentVersion: String) async throws -> URL {
         var request = URLRequest(url: release.dmg, timeoutInterval: 120)
         request.setValue("Claude++/\(userAgentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("en", forHTTPHeaderField: "Accept-Language")       // not the languages of this Mac
         let (temp, response) = try await URLSession(configuration: .ephemeral).download(for: request)
         defer { try? FileManager.default.removeItem(at: temp) }
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,
@@ -181,12 +183,28 @@ enum SelfUpdate {
     nonisolated static func stage(dmg: URL, version: String, next target: URL) throws -> URL {
         let mount = FileManager.default.temporaryDirectory.appendingPathComponent("claudeplusplus-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
-        try run("/usr/bin/hdiutil", ["attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mount.path, dmg.path])
         defer {
             _ = try? run("/usr/bin/hdiutil", ["detach", "-quiet", mount.path])
-            try? FileManager.default.removeItem(at: mount)
+            rmdir(mount.path)                    // only the empty folder, never what might still be mounted in it
         }
+        try run("/usr/bin/hdiutil", ["attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mount.path, dmg.path])
         let app = mount.appendingPathComponent("Claude++.app")
+        try check(app, version: version)
+        let folder = target.deletingLastPathComponent()
+        removeStaged(in: folder)
+        let staged = folder.appendingPathComponent(".Claude++-\(version)-\(UUID().uuidString.prefix(8)).new.app")
+        do {
+            try run("/usr/bin/ditto", [app.path, staged.path])
+            try check(staged, version: version)          // the copy that will really be used
+        } catch {
+            try? FileManager.default.removeItem(at: staged)
+            throw error
+        }
+        return staged
+    }
+
+    /// The app is Claude++ in the expected version and nothing in it was changed after it was signed.
+    nonisolated private static func check(_ app: URL, version: String) throws {
         guard let data = SafeFile.read(app.appendingPathComponent("Contents/Info.plist"), max: 1_000_000),
               let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               info["CFBundleIdentifier"] as? String == bundleID,
@@ -194,22 +212,27 @@ enum SelfUpdate {
             throw Failure(message: String(localized: "The installer disk doesn't contain the expected Claude++ \(version) app."))
         }
         try run("/usr/bin/codesign", ["--verify", "--strict", app.path])
-        let staged = target.deletingLastPathComponent().appendingPathComponent(".Claude++-\(version).new.app")
-        try? FileManager.default.removeItem(at: staged)
-        try run("/usr/bin/ditto", [app.path, staged.path])
-        return staged
+    }
+
+    /// Copies prepared by an update that never finished (the names are Claude++'s own).
+    nonisolated private static func removeStaged(in folder: URL) {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        where name.hasPrefix(".Claude++-") && name.hasSuffix(".new.app") {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
     }
 
     /// Once process `pid` ends, swaps the app for the prepared copy and (optionally) launches it. On error it restores the original.
     nonisolated static func scheduleSwap(staged: URL, target: URL, after pid: Int32, launch: Bool) throws {
         let script = """
         pid=$1; new=$2; target=$3; old="$target.old-$$"
-        i=0; while kill -0 "$pid" 2>/dev/null && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done
-        if kill -0 "$pid" 2>/dev/null; then rm -rf "$new"; exit 1; fi   # Claude++ still running: change nothing
-        if mv "$target" "$old"; then
-          if mv "$new" "$target"; then rm -rf "$old"; touch "$target"; else mv "$old" "$target"; fi   # touch: Dock and Finder refresh the icon
-        fi
-        [ "$4" = 1 ] && open "$target"
+        i=0; while kill -0 "$pid" 2>/dev/null && [ $i -lt 300 ]; do /bin/sleep 0.1; i=$((i+1)); done
+        if kill -0 "$pid" 2>/dev/null; then /bin/rm -rf "$new"; exit 1; fi   # Claude++ still running: change nothing
+        if /bin/mv "$target" "$old"; then
+          if /bin/mv "$new" "$target"; then /bin/rm -rf "$old"; /usr/bin/touch "$target"   # touch: Dock and Finder refresh the icon
+          else /bin/mv "$old" "$target"; /bin/rm -rf "$new"; fi
+        else /bin/rm -rf "$new"; fi
+        [ "$4" = 1 ] && /usr/bin/open "$target"
         exit 0
         """
         let p = Process()
@@ -248,9 +271,9 @@ enum SelfUpdate {
             do {
                 let dmg = try await downloadVerified(release, to: Paths.ownSupport.appendingPathComponent("Updates"),
                                                      userAgentVersion: current)
+                defer { try? FileManager.default.removeItem(at: dmg) }        // also when the installation fails
                 model.state = .installing(release)
                 let staged = try await Task.detached { try stage(dmg: dmg, version: release.version, next: target) }.value
-                try? FileManager.default.removeItem(at: dmg)
                 guard !store.isUpdating, !store.isRelaunchingAfterUpdate else {
                     // a Claude update started during the download: don't quit in the middle of it
                     try? FileManager.default.removeItem(at: staged)
@@ -343,7 +366,7 @@ struct SelfUpdateView: View {
             if let renderSpin {
                 content(spin: renderSpin)
             } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
+                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: busy == nil)) { context in
                     content(spin: context.date.timeIntervalSinceReferenceDate)
                 }
             }

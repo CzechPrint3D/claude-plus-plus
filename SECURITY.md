@@ -9,7 +9,7 @@ Only the latest version is supported. What Claude++ does and does not touch is d
 - the default profile's data (`~/Library/Application Support/Claude`, `~/.claude`) being changed, moved or deleted,
 - data being deleted outside the Trash or without both confirmations,
 - the `claudeplusplus://` URL doing anything other than opening a profile,
-- the full e-mail address of an account being stored or logged,
+- the full e-mail address of an account, or what a chat says, being stored or logged,
 - an update of Claude++ (in the app or with `install.sh`) installing anything that does not match the SHA-256 GitHub publishes,
 - forwarding a notification click sending anything other than a session link to a running Claude process, or starting anything,
 - the notification-click watcher (`log stream`) reading anything beyond `usernoted`'s lines about Claude notification clicks,

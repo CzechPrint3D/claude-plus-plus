@@ -63,10 +63,12 @@ enum ClaudeControl {
 
     struct ProcessSnapshot {
         let arguments: [String]
-        let environment: [String: String]
+        /// `CLAUDE_CONFIG_DIR` of the process.
+        let codeConfigDir: String?
     }
 
-    /// Reads argv and the environment of a process owned by the same user (sysctl KERN_PROCARGS2).
+    /// Reads argv and `CLAUDE_CONFIG_DIR` of a process owned by the same user (sysctl KERN_PROCARGS2). The system returns the
+    /// whole environment, which can hold secrets: the other variables are skipped without being copied anywhere.
     static func snapshot(of pid: pid_t) -> ProcessSnapshot? {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
@@ -91,14 +93,17 @@ enum ClaudeControl {
         var args: [String] = []
         while args.count < argc && i < size { args.append(nextString()) }
         guard args.count == argc else { return nil }
-        var env: [String: String] = [:]
+        var codeConfigDir: String?
+        let wanted = Array("CLAUDE_CONFIG_DIR=".utf8)
         while i < size && buffer[i] != 0 {
-            let s = nextString()
-            if let eq = s.firstIndex(of: "=") {
-                env[String(s[..<eq])] = String(s[s.index(after: eq)...])
+            if i + wanted.count <= size, buffer[i..<(i + wanted.count)].elementsEqual(wanted) {
+                codeConfigDir = String(nextString().dropFirst(wanted.count))
+            } else {
+                while i < size && buffer[i] != 0 { i += 1 }
+                i += 1
             }
         }
-        return ProcessSnapshot(arguments: args, environment: env)
+        return ProcessSnapshot(arguments: args, codeConfigDir: codeConfigDir)
     }
 
     /// Data folder from the arguments, the same way Chromium does it: both `--user-data-dir=` and `-user-data-dir=`,
@@ -145,7 +150,7 @@ enum ClaudeControl {
             if let snap = snapshot(of: app.processIdentifier), let path = userDataPath(from: snap.arguments) {
                 result.instances.append(Instance(app: app,
                                                  dataPath: path,
-                                                 codeConfigDir: snap.environment["CLAUDE_CONFIG_DIR"]))
+                                                 codeConfigDir: snap.codeConfigDir))
             } else {
                 result.unreadable.append(app)
             }

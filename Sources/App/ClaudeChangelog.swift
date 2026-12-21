@@ -20,6 +20,7 @@ enum ClaudeChangelog {
     static func fetch(userAgentVersion: String) async throws -> [ChangelogEntry] {
         var request = URLRequest(url: page, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         request.setValue("Claude++/\(userAgentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("en", forHTTPHeaderField: "Accept-Language")       // not the languages of this Mac
         let (data, response) = try await URLSession(configuration: .ephemeral).data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200, data.count < 8_000_000 else {
             throw SelfUpdate.Failure(message: String(localized: "The changelog can't be loaded right now."))
@@ -198,6 +199,13 @@ enum ClaudeNewsWindow {
         show(from: last, to: current, since: date)
     }
 
+    /// Before an update: what's new in Claude since the installed version.
+    static func showPending(from: String, to: String) {
+        let model = ChangelogModel(since: installDate())
+        model.load()
+        present(ClaudeNewsView(from: from, to: to, changelog: model, onClose: { close() }, isPending: true))
+    }
+
     static func show(from: String, to: String, since: Date?) {
         let model = ChangelogModel(since: since)
         model.load()
@@ -211,7 +219,7 @@ enum ClaudeNewsWindow {
         host.sizingOptions = [.preferredContentSize]
         let window = self.window ?? NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 300),
                                              styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
-        window.title = String(localized: "Claude Was Updated")
+        window.title = view.title
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
         window.contentViewController = host
@@ -233,13 +241,17 @@ struct ClaudeNewsView: View {
     @ObservedObject var changelog: ChangelogModel
     var onClose: () -> Void = {}
     var renderSpin: Double?
+    /// The update isn't installed yet.
+    var isPending = false
+
+    var title: String { isPending ? String(localized: "What’s New in Claude") : String(localized: "Claude Was Updated") }
 
     var body: some View {
         Group {
             if let renderSpin {
                 content(spin: renderSpin)
             } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
+                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: changelog.state != .loading)) { context in
                     content(spin: context.date.timeIntervalSinceReferenceDate)
                 }
             }
@@ -251,7 +263,7 @@ struct ClaudeNewsView: View {
     private func content(spin: Double) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Claude Was Updated").font(.title3.weight(.semibold))
+                Text(title).font(.title3.weight(.semibold))
                 Text("Claude \(from) → \(to)").font(.callout).foregroundStyle(.secondary)
             }
             ChangelogSection(model: changelog, spin: spin)

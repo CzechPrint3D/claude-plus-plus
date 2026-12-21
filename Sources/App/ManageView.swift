@@ -69,8 +69,10 @@ struct ManageView: View {
         }
         .onAppear {
             NSApp.activate()
+            store.showsAccounts = true
             store.refresh()
         }
+        .onDisappear { store.showsAccounts = false }
     }
 
     private var header: some View {

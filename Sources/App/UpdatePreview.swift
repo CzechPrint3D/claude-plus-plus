@@ -113,7 +113,11 @@ enum UpdatePreview {
         }
 
         // the menu bar menu (a replica: the real macOS menu cannot be drawn off screen)
-        if let img = snapshot(MenuMock(), .aqua) { write(img, dir.appendingPathComponent("menu.png")) }
+        for (name, state) in MenuMock.samples {
+            for (suffix, look) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                if let img = snapshot(MenuMock(state: state), look) { write(img, dir.appendingPathComponent("menu-\(name)-\(suffix).png")) }
+            }
+        }
 
         renderGIF(to: dir.appendingPathComponent("animation-claude-update.gif"), t0: t0, changelog: recent, since: since)
         renderSelfUpdateGIF(to: dir.appendingPathComponent("animation-claude-plus-plus-update.gif"))
@@ -290,61 +294,70 @@ enum UpdatePreview {
     """
 }
 
-/// A replica of the menu bar menu with the new items (preview only).
+/// The menu bar menu drawn as a picture (preview only: a real system menu can't be drawn without opening it).
 private struct MenuMock: View {
-    private var work: String { String(localized: "Work") }
-    private var personal: String { String(localized: "Personal") }
+    let state: MenuState
+
+    /// One state for each kind of card.
+    static var samples: [(name: String, state: MenuState)] {
+        let update = PendingUpdate(version: "19.28495.1", installed: "19.9903.1", ready: true)
+        let release = SelfRelease(version: "2.0.0", notes: "", page: ClaudeChangelog.page, dmg: ClaudeChangelog.page, size: 0, sha256: "")
+        let progress = UpdateProgress(from: "19.9903.1", to: "19.28495.1")
+        progress.set(.installing, "")
+        let low = UsageLimits(fiveHourLeft: 71, weekLeft: 8, at: Date())
+        return [
+            ("quiet", sample([.front, .running], [])),
+            ("claude-update", sample([.front, .running], [MenuState.claudeUpdate(update, running: 2)])),
+            ("updating", sample([.restarting, .restarting], [MenuState.updating(progress)])),
+            ("updated", sample([.front, .running], [MenuState.finished(FinishedUpdate(from: update.installed, to: update.version, since: nil))])),
+            ("app-update", sample([.front, .running], [MenuState.appUpdate(release)])),
+            ("chat", sample([.working, .waiting(1)], [MenuState.waitingChat(profile: String(localized: "Personal"), id: "b", open: {})])),
+            ("limit", sample([.front, .running], [MenuState.lowLimit(profile: String(localized: "Personal"), id: "b", limits: low, open: {})], week: 8)),
+        ]
+    }
+
+    private static func sample(_ status: [MenuState.Status], _ events: [MenuEvent], week: Int = 83) -> MenuState {
+        MenuState(rows: [
+            .init(id: "a", name: String(localized: "Work"), hex: "#FA6831", status: status[0],
+                  limits: UsageLimits(fiveHourLeft: 89, weekLeft: 97, at: Date()), open: {}),
+            .init(id: "b", name: String(localized: "Personal"), hex: "#3B82F6", status: status[1],
+                  limits: UsageLimits(fiveHourLeft: 71, weekLeft: week, at: Date()), open: {}),
+        ], events: events)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header("Profiles")
-            row(String(localized: "\(work)  ·  in front"), icon: "#FA6831", key: "⌘1")
-            row(String(localized: "\(personal)  ·  running"), icon: "#3B82F6", key: "⌘2")
-            divider()
-            row(String(localized: "Update Claude to \("19.28495.1") – Restart Profiles…"), highlight: true)
-            divider()
-            row(String(localized: "Sign In to a Profile"), key: "›")
-            row(String(localized: "Manage Profiles…"), key: "⌘,")
-            row(String(localized: "Open at Login"), check: true)
-            divider()
-            row(String(localized: "Claude++ \("1.4.0") Available…"))
-            row(String(localized: "Claude++ Updates"), key: "›")
-            row(String(localized: "Language"), key: "›")
-            row(String(localized: "Appearance"), key: "›")
-            divider()
-            row("Claude++ \(SelfUpdate.currentVersion)", dimmed: true)
-            row(String(localized: "Quit Claude++"), key: "⌘Q")
-            note(String(localized: "Claude++ Updates") + ":  " + String(localized: "Check for Updates") + "  ·  ✓ " + String(localized: "Offer New Versions from GitHub"))
-            note(String(localized: "Language") + ":  ✓ " + String(localized: "Automatic (System)") + "  ·  English  ·  Čeština")
-            note(String(localized: "Appearance") + ":  ✓ " + String(localized: "Automatic (System)") + "  ·  " + String(localized: "Light") + "  ·  " + String(localized: "Dark"))
-            note(String(localized: "Updating Claude – Show Progress…"))
+            if let first = state.events.first { EventCard(event: first) }
+            ForEach(Array(state.rows.enumerated()), id: \.element.id) { i, p in
+                HStack(spacing: 8) {
+                    Image(nsImage: MenuArt.profile(hex: p.hex, name: p.name, running: p.status != .off, display: state.display, limits: p.limits))
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(p.name)
+                        Text(StatusMenuController.detail(p, display: state.display)).font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text(verbatim: "⌘\(i + 1)").foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 3)
+            }
+            divider
+            row(String(localized: "Sign In to a Profile"), "›")
+            row(String(localized: "Manage Profiles…"), "⌘,")
+            row(String(localized: "Settings"), "›")
+            divider
+            row("Claude++ \(SelfUpdate.currentVersion)", "", dimmed: true)
+            row(String(localized: "Quit Claude++"), "⌘Q")
         }
+        .font(.system(size: 13))
         .padding(.vertical, 6)
-        .frame(width: 480)
+        .frame(width: 300)
     }
 
-    private func note(_ t: String) -> some View {
-        Text(t).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.top, 4)
-    }
+    private var divider: some View { Divider().padding(.vertical, 5).padding(.horizontal, 14) }
 
-    private func header(_ t: LocalizedStringKey) -> some View {
-        Text(t).font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.vertical, 3)
-    }
-
-    private func divider() -> some View { Divider().padding(.vertical, 4).padding(.horizontal, 10) }
-
-    private func row(_ t: String, icon: String? = nil, key: String? = nil, check: Bool = false, highlight: Bool = false,
-                     dimmed: Bool = false) -> some View {
-        HStack(spacing: 6) {
-            Text(verbatim: check ? "✓" : " ").frame(width: 12)
-            if let icon { Image(nsImage: IconCache.profile(icon, name: t, points: 16)) }
-            Text(t)
-            Spacer()
-            if let key { Text(key).foregroundStyle(.secondary) }
-        }
-        .padding(.horizontal, 6).padding(.vertical, 3)
-        .foregroundStyle(highlight ? Color.white : dimmed ? Color.secondary : Color.primary)
-        .background(highlight ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-        .padding(.horizontal, 5)
+    private func row(_ title: String, _ key: String, dimmed: Bool = false) -> some View {
+        HStack { Text(title); Spacer(); Text(key).foregroundStyle(.tertiary) }
+            .foregroundStyle(dimmed ? .secondary : .primary)
+            .padding(.horizontal, 14).padding(.vertical, 4)
     }
 }

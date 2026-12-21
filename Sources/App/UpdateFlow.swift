@@ -377,6 +377,7 @@ enum UpdateFlow {
         let took = UpdateProgressView.clock(Date().timeIntervalSince(progress.startedAt))
         ClaudeNewsWindow.remember(version: installed)      // this window already shows what's new, not the window after a silent update
         if installed == update.version {
+            store.finishedUpdate = FinishedUpdate(from: update.installed, to: update.version, since: progress.changelog?.since)
             progress.set(.done(installed: true),
                          UpdateTexts.done(took: took, version: update.version) + missingNote)
         } else {

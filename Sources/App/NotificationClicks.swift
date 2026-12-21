@@ -221,7 +221,7 @@ final class NotificationClickRouter {
         lastSent = (owner.pid, Date())
         if pendingRestore?.pid == owner.pid { pendingRestore = nil }   // this click decides what that profile shows
         let ownerName = store.label(forDataPath: owner.dataPath)
-        log.notice("Notification click reached another profile; opening the session in \(ownerName, privacy: .public) (pid \(owner.pid))")
+        log.notice("Notification click reached another profile; opening the session in \(ownerName, privacy: .private(mask: .hash)) (pid \(owner.pid))")
         report?("\(d.sessionID.prefix(14))… belongs to \"\(ownerName)\": sent the session link to pid \(owner.pid)")
         ClaudeControl.open(link: NotificationClicks.link(for: d.sessionID), in: owner.app)
         rememberRestore(clicked: d.sessionID, owner: owner, among: store.instances)
@@ -251,7 +251,7 @@ final class NotificationClickRouter {
         pendingRestore = nil
         let store = ProfileStore.shared
         let name = store.instances.first { $0.pid == pending.pid }.map { store.label(forDataPath: $0.dataPath) } ?? "pid \(pending.pid)"
-        log.notice("Reopening the session \(name, privacy: .public) showed before a misrouted notification click")
+        log.notice("Reopening the session \(name, privacy: .private(mask: .hash)) showed before a misrouted notification click")
         report?("pid \(pending.pid) came to front: reopened \(pending.sessionID.prefix(14))…")
         ClaudeControl.open(link: NotificationClicks.link(for: pending.sessionID), in: app)
     }
@@ -272,6 +272,7 @@ final class NotificationFrontGuard {
     /// Called with a message for each step (the command line prints them).
     var report: ((String) -> Void)?
     private var stream: Process?
+    private var aliveSignal: Pipe?
     private var buffer = Data()
     private var click: (pid: pid_t, until: Date, handled: Bool)?
     /// The process the last notification click was delivered to.
@@ -297,19 +298,25 @@ final class NotificationFrontGuard {
 
     /// `log stream` runs under a small shell that ends it as soon as Claude++ is gone, also after a crash or `kill -9`,
     /// when Claude++ itself can't stop it.
+    ///
+    /// Claude++ holds the other end of the shell's standard input and never writes to it. When Claude++ is gone, however it
+    /// ended, the system closes that end, `read` returns and the shell ends `log stream`. Nothing runs or wakes up in between.
     static let watchdog = """
-        p=$1; pred=$2
-        /usr/bin/log stream --style compact --predicate "$pred" & c=$!
-        trap 'kill "$c" 2>/dev/null; exit 0' TERM INT HUP
-        while kill -0 "$p" 2>/dev/null && kill -0 "$c" 2>/dev/null; do sleep 2; done
-        kill "$c" 2>/dev/null
-        wait "$c" 2>/dev/null
+        exec 3<&0
+        /usr/bin/log stream --style compact --predicate "$1" </dev/null 3<&- & c=$!
+        ( read -r _ <&3; kill "$c" ) >/dev/null 2>&1 & r=$!
+        trap 'kill "$c" "$r" 2>/dev/null; exit 0' TERM INT HUP
+        wait "$c"
+        kill "$r" 2>/dev/null
+        exit 0
         """
 
     private func launch() {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", Self.watchdog, "sh", String(getpid()), Self.predicate]
+        p.arguments = ["-c", Self.watchdog, "sh", Self.predicate]
+        let alive = Pipe()
+        p.standardInput = alive
         p.qualityOfService = .utility
         let pipe = Pipe()
         p.standardOutput = pipe
@@ -325,6 +332,7 @@ final class NotificationFrontGuard {
         do {
             try p.run()
             stream = p
+            aliveSignal = alive               // must stay open as long as the shell should run
             startedAt = Date()
             log.notice("Watching notification clicks so the profile that gets one stays in front")
         } catch {
@@ -336,6 +344,7 @@ final class NotificationFrontGuard {
         stopping = true
         stream?.terminate()
         stream = nil
+        aliveSignal = nil
     }
 
     private func streamEnded() {
@@ -393,7 +402,7 @@ final class NotificationFrontGuard {
         let store = ProfileStore.shared
         store.refresh()
         let name = store.instances.first { $0.pid == c.pid }.map { store.label(forDataPath: $0.dataPath) } ?? "pid \(c.pid)"
-        log.notice("macOS brought another Claude instance to front after a notification click; bringing back \(name, privacy: .public)")
+        log.notice("macOS brought another Claude instance to front after a notification click; bringing back \(name, privacy: .private(mask: .hash))")
         report?("pid \(front.processIdentifier) came to front instead; bringing back \(name)")
         ClaudeControl.bringToFront(right)
     }

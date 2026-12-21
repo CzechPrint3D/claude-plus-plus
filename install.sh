@@ -13,6 +13,9 @@
 #          --reinstall      install even when the same version is already there
 set -eu
 
+# Everything is in one function called on the last line: when the download of this script is cut off, nothing runs.
+main() {
+
 REPO="CzechPrint3D/claude-plus-plus"
 BUNDLE_ID="local.ClaudePlusPlus"
 DIR=""
@@ -149,6 +152,9 @@ fi
 # 1.3.0 and newer offer their own updates
 case "$VERSION" in
   0.*|1.[0-2]|1.[0-2].*) ;;
-  *) say "From now on Claude++ offers its own updates (menu bar icon > Claude++ Updates)." ;;
+  *) say "From now on Claude++ offers its own updates (a card in its menu)." ;;
 esac
 exit 0
+}
+
+main "$@"

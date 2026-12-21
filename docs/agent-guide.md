@@ -142,7 +142,7 @@ Afterwards `"$CPP" --list` shows the account domain of the profile.
 ## 6. Tell the person
 
 - The Claude++ icon is in the menu bar (top right). Clicking a profile brings its window to front or starts it.
-- When Claude has an update waiting, the menu shows **Update Claude**; use it instead of
+- When Claude has an update waiting, the menu shows a blue card with **Update…**; use it instead of
   "Relaunch to update", which quits only one profile.
 - Claude++ offers its own new versions; nothing is installed without their click.
 

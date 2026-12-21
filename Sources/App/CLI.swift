@@ -292,8 +292,8 @@ enum CLI {
                 let dmg = try await SelfUpdate.downloadVerified(release, to: Paths.ownSupport.appendingPathComponent("Updates"),
                                                                 userAgentVersion: current)
                 print("SHA-256 matches GitHub. Checking the app and preparing it...")
+                defer { try? FileManager.default.removeItem(at: dmg) }        // also when the installation fails
                 let staged = try SelfUpdate.stage(dmg: dmg, version: release.version, next: target)
-                try? FileManager.default.removeItem(at: dmg)
                 outcome = .success((release, staged))
             } catch { outcome = .failure(error) }
             done.signal()
@@ -354,9 +354,11 @@ enum CLI {
 
     private static func list(json: Bool) {
         let store = ProfileStore.shared
+        store.showsAccounts = true
         store.refresh()
-        // account detection runs in the background; wait a moment so the listing has the domain
-        RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+        // account detection runs in the background; wait for it so the listing has the domain (at most 5 s)
+        let limit = Date().addingTimeInterval(5)
+        while !store.accountsLoaded, Date() < limit { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         let rows: [[String: Any]] = store.profiles.map { p in
             var row: [String: Any] = ["id": p.id, "name": p.name, "color": p.color, "effectiveColor": store.effectiveColorHex(p),
                                       "default": p.isDefault, "running": store.isRunning(p), "dataFolder": Paths.tilde(p.dataPath)]
