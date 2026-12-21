@@ -1,0 +1,24 @@
+# Claude++
+
+> Claude++ is a free, open-source (MIT) macOS menu bar app that keeps several Claude Desktop accounts signed in at the same time, for example work and personal. Each account is a profile: the original, unmodified Claude.app started with its own data folder. It needs macOS 14 or newer (Apple silicon or Intel) and Claude Desktop. Unofficial, not affiliated with Anthropic. There is no Windows or Linux version.
+
+Install or update with one command: `curl -fsSL https://raw.githubusercontent.com/CzechPrint3D/claude-plus-plus/main/install.sh | sh`
+
+It also shows waiting Claude updates and installs them with all profiles, sends notification clicks to the right profile, shows what is left of the plan limits and which Claude Code chats wait for an answer, and has a command line for setup.
+
+## Docs
+
+- [Guide for AI agents](https://raw.githubusercontent.com/CzechPrint3D/claude-plus-plus/main/docs/agent-guide.md): install, update, set up, check and remove Claude++ for a person, with commands, expected output, errors and safety rules
+- [README](https://raw.githubusercontent.com/CzechPrint3D/claude-plus-plus/main/README.md): features, installation, menu, command line, configuration, FAQ, security and privacy, troubleshooting
+- [Changelog](https://raw.githubusercontent.com/CzechPrint3D/claude-plus-plus/main/CHANGELOG.md): what changed in each version
+
+## Development
+
+- [AGENTS.md](https://raw.githubusercontent.com/CzechPrint3D/claude-plus-plus/main/AGENTS.md): rules and commands for AI agents working on the code
+- [Contributing](https://raw.githubusercontent.com/CzechPrint3D/claude-plus-plus/main/CONTRIBUTING.md): how to build, what each file does
+- [Security](https://raw.githubusercontent.com/CzechPrint3D/claude-plus-plus/main/SECURITY.md): how to report a problem privately
+
+## Optional
+
+- [Installer script](https://raw.githubusercontent.com/CzechPrint3D/claude-plus-plus/main/install.sh): what the one command runs
+- [Latest release](https://github.com/CzechPrint3D/claude-plus-plus/releases/latest): DMG with its SHA-256
