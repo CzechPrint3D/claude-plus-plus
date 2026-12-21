@@ -46,7 +46,7 @@ When Claude++ starts for the first time, it shows a short welcome message; click
 ## What it can do
 
 - **Switch in one click.** Click a profile, or press ⌘1–⌘9 with the menu open, to bring its window to front, even a closed or hidden one, or to
-  start it. The menu bar icon takes the color and name of the profile in front.
+  start it. The menu bar icon takes the color and name of the profile in front (only the color when the menu bar is full).
 - **See what is going on.** A colored card in the menu and a badge in the menu bar show a waiting Claude update and its progress, a new Claude++,
   a sign-in to finish, an error, or a Claude Code chat that waits for your answer in a profile you are not looking at. One click opens that chat.
 - **See what is left of your limits.** A ring around each profile's icon shows what is left of its weekly limit, from the last value Claude itself
@@ -241,8 +241,8 @@ files, and why, is listed in [Security and privacy](#security-and-privacy).
 - **Reading the account:** only with a color rule, in the Manage Profiles window and for `--list`, it looks up the e-mail domain in Claude's
   `.claude.json` or local database, read-only. Only the domain is kept, in memory; the full address is not kept, stored or logged.
 - **Reading limits and waiting chats:** what is left of a limit comes from `plan-usage-history.json`, which Claude keeps in each profile's
-  data folder (only the percentages and the time are kept). Whether a chat works or waits comes from Claude's log `~/Library/Logs/Claude/main.log`, which
-  Claude++ reads when it starts and then as it grows: it keeps the chat's id and the time in memory, never what the chat says. Nothing of
+  data folder (only the percentages and the time are kept). Whether a chat works or waits comes from Claude's log `~/Library/Logs/Claude/main.log` and its
+  older parts (`main1.log`…), which Claude++ reads when it starts and then as they grow: it keeps the chat's id and the time in memory, never what the chat says. Nothing of
   this is saved or sent.
 - **Deleting:** a profile's own folders go to the Trash, only after two confirmations, and only the folders the dialog showed.
 - **Environment:** at start Claude++ removes inherited `CLAUDE*` and `ANTHROPIC*` variables, so profiles do not get the account or session

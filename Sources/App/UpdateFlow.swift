@@ -115,14 +115,16 @@ enum ClaudeUpdate {
     /// Times when some instance was quitting for an update ("beforeQuitForUpdate" in Claude's log).
     /// The log is shared by all instances, so it's matched against the process's quit time.
     static func quitForUpdateTimes() -> [Date] {
-        let log = Paths.home.appendingPathComponent("Library/Logs/Claude/main.log")
-        guard let data = SafeFile.read(log, max: 1_000_000, tail: true) else { return [] }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        return String(decoding: data, as: UTF8.self).split(separator: "\n")
+        // an instance can still be writing to a log that was renamed meanwhile (see LogFollower)
+        return NotificationClicks.logFiles.suffix(3)
+            .compactMap { SafeFile.read($0, max: 1_000_000, tail: true) }
+            .flatMap { String(decoding: $0, as: UTF8.self).split(separator: "\n") }
             .filter { $0.contains("beforeQuitForUpdate handler fired") }
             .compactMap { formatter.date(from: String($0.prefix(19))) }
+            .sorted()
     }
 
     /// Did the instance quit because of an update? (log entry at most 60 s before quitting – Claude may still
@@ -139,19 +141,20 @@ enum ClaudeUpdate {
         let logs = ["main.log", "main1.log"].map { Paths.home.appendingPathComponent("Library/Logs/Claude/\($0)") }
         let key = logs.map { SafeFile.stamp($0) ?? "-" }.joined(separator: "|")
         if let cached = downloadedCache, cached.key == key { return cached.version }
-        let version = logs.lazy.compactMap { lastDownloadedVersion(in: $0) }.first
+        let version = logs.compactMap { lastDownloadedVersion(in: $0) }.max { $0.time < $1.time }?.version
         downloadedCache = (key, version)
         return version
     }
 
-    private static func lastDownloadedVersion(in log: URL) -> String? {
+    private static func lastDownloadedVersion(in log: URL) -> (time: String, version: String)? {
         guard let data = SafeFile.read(log, max: 4_000_000, tail: true) else { return nil }
         let text = String(decoding: data, as: UTF8.self)
         let pattern = #"Update downloaded and ready to install \{ releaseName: 'Claude ([0-9][0-9.]*)' \}"#
         guard let regex = try? NSRegularExpression(pattern: pattern),
               let match = regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).last,
               let range = Range(match.range(at: 1), in: text) else { return nil }
-        return String(text[range])
+        let line = text[..<range.lowerBound].lastIndex(of: "\n").map { text.index(after: $0) } ?? text.startIndex
+        return (String(text[line...].prefix(19)), String(text[range]))
     }
 }
 

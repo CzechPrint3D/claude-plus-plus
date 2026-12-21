@@ -18,7 +18,8 @@ enum NotificationClicks {
     }
 
     static let logFolder = Paths.home.appendingPathComponent("Library/Logs/Claude", isDirectory: true)
-    static let logFile = logFolder.appendingPathComponent("main.log")
+    /// The files Claude's instances write to, the oldest first (Claude keeps four older ones).
+    static let logFiles = ["main4.log", "main3.log", "main2.log", "main1.log", "main.log"].map { logFolder.appendingPathComponent($0) }
 
     /// Validates a session id from the log before it goes into a link: `local_` and a UUID in lowercase.
     static func isSessionID(_ id: String) -> Bool {
@@ -112,47 +113,125 @@ enum NotificationClicks {
     }
 }
 
-/// Reads the lines Claude adds to its log (also across log rotation), without following links.
+/// Reads the lines Claude adds to its log, without following links.
+///
+/// All profiles write to the same log. When it reaches 10 MB, the instance that notices it renames it (main.log → main1.log,
+/// main1.log → main2.log…) and starts a new main.log. The other instances keep writing to the file they have open, now under
+/// its new name, for hours or days (21 Dec 2026: a click was missed because only main.log was read). So all the files are
+/// followed, and a file is recognized by its inode, whatever its name is at the moment.
 struct LogFollower {
-    let url: URL
-    private var offset: UInt64 = 0
-    private var inode: UInt64 = 0
-    private var partial = Data()
+    /// New lines of one file. Lines of one instance are always in one file, in order.
+    struct Chunk {
+        let file: UInt64
+        let lines: [Substring]
+    }
 
-    /// Starts at the end of the current file: only clicks from now on count.
-    init(url: URL, fromEnd: Bool = true) {
-        self.url = url
-        var st = stat()
-        if fromEnd, lstat(url.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG {
-            inode = UInt64(st.st_ino)
-            offset = UInt64(st.st_size)
+    private struct Position {
+        var offset: UInt64
+        var partial = Data()
+    }
+
+    /// The oldest first, the file Claude starts new last.
+    let urls: [URL]
+    private let fromEnd: Bool
+    /// By inode. Kept also for files that are gone: it is a few numbers, and a file must never be read twice.
+    private var positions: [UInt64: Position] = [:]
+
+    /// - Parameters:
+    ///   - fromEnd: only lines from now on count.
+    ///   - since: with `fromEnd: false`, files nobody has written to since then are skipped.
+    init(urls: [URL], fromEnd: Bool = true, since: Date? = nil) {
+        self.urls = urls
+        self.fromEnd = fromEnd
+        for url in urls {
+            guard let file = Self.identity(url) else { continue }
+            if fromEnd || since.map({ file.changed < $0 }) ?? false { positions[file.inode] = Position(offset: file.size) }
         }
     }
 
-    mutating func newLines() -> [Substring] {
-        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-        guard fd >= 0 else { return [] }
-        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    private static func identity(_ url: URL) -> (inode: UInt64, size: UInt64, changed: Date)? {
         var st = stat()
-        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return [] }
-        if UInt64(st.st_ino) != inode || UInt64(st.st_size) < offset {
-            // Claude rotated the log (main.log → main1.log, a new main.log): read the new file from the start
-            inode = UInt64(st.st_ino)
-            offset = 0
-            partial = Data()
+        guard lstat(url.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return nil }
+        return (UInt64(st.st_ino), UInt64(st.st_size), Date(timeIntervalSince1970: TimeInterval(st.st_mtimespec.tv_sec)))
+    }
+
+    mutating func newLines() -> [Chunk] {
+        var chunks: [Chunk] = []
+        for url in urls {
+            // the usual case: nothing new, the file isn't even opened
+            guard let file = Self.identity(url), positions[file.inode]?.offset != file.size else { continue }
+            let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+            guard fd >= 0 else { continue }
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            var st = stat()
+            guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { continue }
+            let inode = UInt64(st.st_ino), size = UInt64(st.st_size)          // the file may have been renamed in between
+            // an unknown file (or one that got shorter) is a new main.log and is read whole; under another name it is old
+            let start = url == urls.last || !fromEnd ? 0 : size
+            var position = positions[inode].flatMap { $0.offset <= size ? $0 : nil } ?? Position(offset: start)
+            defer { positions[inode] = position }
+            guard size > position.offset else { continue }
+            try? handle.seek(toOffset: position.offset)
+            guard let data = try? handle.read(upToCount: 1 << 20), !data.isEmpty else { continue }
+            position.offset += UInt64(data.count)
+            position.partial.append(data)
+            guard let lastNewline = position.partial.lastIndex(of: 0x0A) else {
+                if position.partial.count > 1 << 20 { position.partial = Data() }       // no line end in a megabyte: not a log line
+                continue
+            }
+            let complete = position.partial[position.partial.startIndex...lastNewline]
+            position.partial = Data(position.partial[position.partial.index(after: lastNewline)...])
+            chunks.append(Chunk(file: inode, lines: String(decoding: complete, as: UTF8.self).split(separator: "\n")))
         }
-        guard UInt64(st.st_size) > offset else { return [] }
-        try? handle.seek(toOffset: offset)
-        guard let data = try? handle.read(upToCount: 1 << 20), !data.isEmpty else { return [] }
-        offset += UInt64(data.count)
-        partial.append(data)
-        guard let lastNewline = partial.lastIndex(of: 0x0A) else {
-            if partial.count > 1 << 20 { partial = Data() }       // no line end in a megabyte: not a log line
-            return []
+        return chunks
+    }
+}
+
+/// The sessions Claude showed, from the `setFocusedSession` lines of its log, and what they were before the last click.
+struct FocusHistory: Equatable {
+    /// Each once, the last shown at the end.
+    private(set) var sessions: [String] = []
+    private(set) var beforeClick: [String] = []
+
+    mutating func feed(_ line: Substring) {
+        if line.contains("focusAppAndNavigate called { hasTarget: true") { beforeClick = sessions }
+        guard let id = Self.focused(in: line) else { return }
+        sessions.removeAll { $0 == id }
+        sessions.append(id)
+        if sessions.count > 300 { sessions.removeFirst() }
+    }
+
+    static func focused(in line: Substring) -> String? {
+        guard let r = line.range(of: "setFocusedSession: sessionId=local_") else { return nil }
+        let id = String(line[line.index(r.lowerBound, offsetBy: 29)...].prefix(42))
+        return NotificationClicks.isSessionID(id) ? id : nil
+    }
+
+    /// Adds what was shown before this history began.
+    mutating func prepend(_ older: FocusHistory) {
+        sessions = older.sessions.filter { !sessions.contains($0) } + sessions
+        beforeClick = older.sessions.filter { !beforeClick.contains($0) } + beforeClick
+    }
+
+    /// What Claude's logs say since `start` (when the oldest running Claude started).
+    static func read(files: [URL], since start: Date) -> FocusHistory {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        let first = formatter.string(from: start)
+        var history = FocusHistory()
+        for url in files {
+            var st = stat()
+            guard lstat(url.path, &st) == 0, Date(timeIntervalSince1970: TimeInterval(st.st_mtimespec.tv_sec)) >= start,
+                  let data = SafeFile.read(url, max: 24 << 20, tail: true) else { continue }
+            let marker: StaticString = "setFocusedSession: sessionId=local_"
+            for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
+                let interesting = line.utf8.withContiguousStorageIfAvailable {
+                    memmem($0.baseAddress, $0.count, marker.utf8Start, marker.utf8CodeUnitCount) != nil } ?? true
+                if interesting, line.prefix(19) >= first { history.feed(line) }
+            }
         }
-        let complete = partial[partial.startIndex...lastNewline]
-        partial = Data(partial[partial.index(after: lastNewline)...])
-        return String(decoding: complete, as: UTF8.self).split(separator: "\n")
+        return history
     }
 }
 
@@ -162,23 +241,35 @@ final class NotificationClickRouter {
     static let shared = NotificationClickRouter()
     /// Called with a message for each step (the command line prints them).
     var report: ((String) -> Void)?
-    private var follower = LogFollower(url: NotificationClicks.logFile)
-    private var parser = NotificationClicks.Parser()
+    private var follower = LogFollower(urls: NotificationClicks.logFiles)
+    /// One for each file: a click and what follows it are written by the same instance.
+    private var parsers: [UInt64: NotificationClicks.Parser] = [:]
+    /// A click is acted on only while it is fresh.
+    private var maxAge: TimeInterval = 60
     private var timer: Timer?
     private var recent: [String: Date] = [:]
     /// The last profile a session link went to (the front guard leaves that one in front).
     private(set) var lastSent: (pid: pid_t, at: Date)?
-    /// Sessions Claude focused, oldest first (from `setFocusedSession` lines), and the list as it was before the last click.
-    private var focused: [String] = []
-    private var focusedBeforeClick: [String] = []
+    private var history = FocusHistory()
     /// The profile that got a click for a session it doesn't have shows "This session couldn't be found". The next time
-    /// that profile comes to front, Claude++ opens the session it showed before the click.
-    private var pendingRestore: (pid: pid_t, sessionID: String, until: Date)?
+    /// that profile comes to front, whenever it is, Claude++ opens the session it showed before the click.
+    private var pendingRestore: [pid_t: (sessionID: String, since: Date)] = [:]
     private var activationObserver: NSObjectProtocol?
 
-    func start(logFile: URL = NotificationClicks.logFile) {
+    /// - Parameter testLog: follow this file instead of Claude's logs, whatever the times in it are.
+    func start(testLog: URL? = nil) {
         guard timer == nil else { return }
-        follower = LogFollower(url: logFile)
+        follower = LogFollower(urls: testLog.map { [$0] } ?? NotificationClicks.logFiles)
+        if testLog != nil {
+            maxAge = .infinity
+        } else {
+            // what the profiles show now was opened before Claude++ started (after an update of Claude++, for example)
+            let start = ProfileStore.shared.instances.compactMap(\.app.launchDate).min() ?? Date()
+            DispatchQueue.global(qos: .utility).async {
+                let older = FocusHistory.read(files: NotificationClicks.logFiles, since: start)
+                DispatchQueue.main.async { MainActor.assumeIsolated { NotificationClickRouter.shared.history.prepend(older) } }
+            }
+        }
         log.notice("Watching Claude's log for notification clicks that reach the wrong profile")
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { note in
@@ -191,23 +282,29 @@ final class NotificationClickRouter {
     }
 
     private func poll() {
-        for line in follower.newLines() {
-            if line.contains("focusAppAndNavigate called { hasTarget: true") { focusedBeforeClick = focused }
-            if let r = line.range(of: "setFocusedSession: sessionId=local_") {
-                let id = String(line[line.index(r.lowerBound, offsetBy: 29)...].prefix(42))
-                if NotificationClicks.isSessionID(id) {
-                    focused.removeAll { $0 == id }
-                    focused.append(id)
-                    if focused.count > 30 { focused.removeFirst() }
-                }
-            }
-            if let d = parser.feed(line) { route(d) }
+        for chunk in follower.newLines() {
+            var parser = parsers[chunk.file] ?? NotificationClicks.Parser()
+            for line in chunk.lines { read(line, &parser) }
+            parsers[chunk.file] = parser
         }
     }
+
+    private func read(_ line: Substring, _ parser: inout NotificationClicks.Parser) {
+        history.feed(line)
+        if let d = parser.feed(line) { route(d) }
+    }
+
+    private static let logTime: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return f
+    }()
 
     private func route(_ d: NotificationClicks.Detection) {
         let store = ProfileStore.shared
         guard !store.isUpdating, !store.isRelaunchingAfterUpdate else { return }
+        guard let at = Self.logTime.date(from: d.time), Date().timeIntervalSince(at) < maxAge else { return }
         recent = recent.filter { Date().timeIntervalSince($0.value) < 30 }
         guard recent[d.sessionID] == nil else { return }      // the same click is logged more than once
         store.refresh()
@@ -219,7 +316,7 @@ final class NotificationClickRouter {
         }
         recent[d.sessionID] = Date()
         lastSent = (owner.pid, Date())
-        if pendingRestore?.pid == owner.pid { pendingRestore = nil }   // this click decides what that profile shows
+        pendingRestore[owner.pid] = nil                       // this click decides what that profile shows
         let ownerName = store.label(forDataPath: owner.dataPath)
         log.notice("Notification click reached another profile; opening the session in \(ownerName, privacy: .private(mask: .hash)) (pid \(owner.pid))")
         report?("\(d.sessionID.prefix(14))… belongs to \"\(ownerName)\": sent the session link to pid \(owner.pid)")
@@ -227,32 +324,46 @@ final class NotificationClickRouter {
         rememberRestore(clicked: d.sessionID, owner: owner, among: store.instances)
     }
 
-    /// The profile that got the click is the other one whose session was focused last before the click.
+    /// Remembers what the profile that got the click showed before it. macOS says which one that is; where its log can't be
+    /// read, it is the other one whose session was focused last before the click.
     private func rememberRestore(clicked: String, owner: ClaudeControl.Instance, among instances: [ClaudeControl.Instance]) {
-        let others = instances.filter { $0.pid != owner.pid }
-        for id in focusedBeforeClick.reversed() where id != clicked {
-            let holders = NotificationClicks.owners(of: id, among: others)
-            if holders.count == 1, let receiver = holders.first {
-                pendingRestore = (receiver.pid, id, Date().addingTimeInterval(3600))
-                report?("will reopen \(id.prefix(14))… in pid \(receiver.pid) when it comes to front")
-                return
-            }
+        var others = instances.filter { $0.pid != owner.pid }
+        if let click = NotificationFrontGuard.shared.lastClick, Date().timeIntervalSince(click.at) < 5,
+           let receiver = others.first(where: { $0.pid == click.pid }) { others = [receiver] }
+        guard let (receiver, id) = Self.shownBefore(clicked: clicked, history: history, among: others) else {
+            log.notice("Not known what the profile that got the click showed before it")
+            return
         }
+        pendingRestore[receiver.pid] = (id, Date())
+        report?("will reopen \(id.prefix(14))… in pid \(receiver.pid) when it comes to front")
+    }
+
+    static func shownBefore(clicked: String, history: FocusHistory,
+                            among others: [ClaudeControl.Instance]) -> (receiver: ClaudeControl.Instance, sessionID: String)? {
+        for id in history.beforeClick.reversed() where id != clicked {
+            let holders = NotificationClicks.owners(of: id, among: others)
+            if holders.count == 1 { return (holders[0], id) }
+        }
+        return nil
     }
 
     private func activated(_ app: NSRunningApplication?) {
-        guard let pending = pendingRestore, let app, app.processIdentifier == pending.pid else { return }
-        guard Date() < pending.until, !app.isTerminated else { pendingRestore = nil; return }
-        // a new notification click for this profile decides what it shows
-        if let click = NotificationFrontGuard.shared.lastClick, click.pid == pending.pid, Date().timeIntervalSince(click.at) < 3 {
-            pendingRestore = nil
-            return
-        }
-        pendingRestore = nil
+        pendingRestore = pendingRestore.filter { NSRunningApplication(processIdentifier: $0.key)?.isTerminated == false }
+        guard let app, pendingRestore[app.processIdentifier] != nil else { return }
+        // a new notification click brings the profile to front too, and macOS reports it a moment later
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { MainActor.assumeIsolated { self.restore(app) } }
+    }
+
+    private func restore(_ app: NSRunningApplication) {
+        guard let pending = pendingRestore[app.processIdentifier], !app.isTerminated,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else { return }
+        pendingRestore[app.processIdentifier] = nil
+        // a click newer than the misrouted one decides what the profile shows
+        if let click = NotificationFrontGuard.shared.lastClick, click.pid == app.processIdentifier, click.at > pending.since { return }
         let store = ProfileStore.shared
-        let name = store.instances.first { $0.pid == pending.pid }.map { store.label(forDataPath: $0.dataPath) } ?? "pid \(pending.pid)"
+        let name = store.instances.first { $0.pid == app.processIdentifier }.map { store.label(forDataPath: $0.dataPath) } ?? "pid \(app.processIdentifier)"
         log.notice("Reopening the session \(name, privacy: .private(mask: .hash)) showed before a misrouted notification click")
-        report?("pid \(pending.pid) came to front: reopened \(pending.sessionID.prefix(14))…")
+        report?("pid \(app.processIdentifier) came to front: reopened \(pending.sessionID.prefix(14))…")
         ClaudeControl.open(link: NotificationClicks.link(for: pending.sessionID), in: app)
     }
 }

@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5.1 (2026-12-22)
+
+- **Notification clicks are no longer missed after Claude renames its log.** All profiles write to one log. When it reaches 10 MB, one of them
+  renames it and starts a new one, but the others keep writing to the old file, for hours or days. Claude++ followed only the new one, so a click
+  that reached one of the other profiles left it on "This session couldn't be found". Now all the log files are followed. The same applies to chats
+  that wait for an answer and to profiles that quit for a Claude update.
+- **The other profile gets its session back in every case.** After a misrouted click, the profile that got it shows "This session couldn't be found"
+  until you switch to it; then Claude++ opens the session it showed before. This did not work when Claude++ had started after that session was
+  opened (for example after an update of Claude++), more than an hour after the click, or within three seconds of it.
+- **The menu bar icon stays visible when the menu bar is full.** macOS hides items that don't fit, and the icon is wider with the name of the
+  profile in front. When it doesn't fit, the name is left out; the color and the badge stay.
+
 ## 1.5.0 (2026-12-21)
 
 - **A menu that shows what is going on.** A waiting Claude update, its progress, a finished update, a new Claude++, a sign-in to finish or an

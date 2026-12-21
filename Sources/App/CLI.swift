@@ -189,7 +189,7 @@ enum CLI {
             if front { guardian.report = { print($0) }; guardian.start() }
             if forward {
                 NotificationClickRouter.shared.report = { print($0) }
-                NotificationClickRouter.shared.start(logFile: file.map { URL(fileURLWithPath: $0) } ?? NotificationClicks.logFile)
+                NotificationClickRouter.shared.start(testLog: file.map { URL(fileURLWithPath: $0) })
             }
             print("Watching notification clicks for \(Int(seconds)) s...")
             RunLoop.main.run(until: Date().addingTimeInterval(seconds))
@@ -210,15 +210,17 @@ enum CLI {
                 print("  sent the session link to \"\(store.label(forDataPath: owners[0].dataPath))\" (pid \(owners[0].pid))")
             }
         }
-        if let follow, let last = files.last {
-            var follower = LogFollower(url: last)
-            var parser = NotificationClicks.Parser()
-            print("Following \(Paths.tilde(last.path)) for \(Int(follow)) s...")
+        if let follow {
+            var follower = LogFollower(urls: file == nil ? NotificationClicks.logFiles : files)
+            var parsers: [UInt64: NotificationClicks.Parser] = [:]
+            print("Following \(file == nil ? "Claude's log" : Paths.tilde(files[0].path)) for \(Int(follow)) s...")
             let until = Date().addingTimeInterval(follow)
             while Date() < until {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-                for line in follower.newLines() {
-                    if let d = parser.feed(line) { store.refresh(); report(d, send: forward) }
+                for chunk in follower.newLines() {
+                    for line in chunk.lines {
+                        if let d = parsers[chunk.file, default: .init()].feed(line) { store.refresh(); report(d, send: forward) }
+                    }
                 }
             }
             return

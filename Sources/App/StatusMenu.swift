@@ -195,6 +195,9 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
     private var refreshQueued = false
     private var shown = ""
     private var shownButton: String?
+    /// The name of the profile next to the icon is left out until then, because the item didn't fit in the menu bar with it.
+    private var nameLeftOutUntil = Date.distantPast
+    private var nextFitCheck = Date.distantPast
     private var state = MenuState()
     private var clock: Timer?
     private var limitsTimer: Timer?
@@ -213,6 +216,10 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         menu.minimumWidth = Self.width
         item.menu = menu
         statusItem = item
+        NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)
+            .filter { [weak self] in ($0.object as? NSWindow) === self?.statusItem?.button?.window }
+            .debounce(for: .seconds(0.7), scheduler: DispatchQueue.main)
+            .sink { [weak self] _ in self?.leaveOutNameIfHidden() }.store(in: &observers)
         ProfileStore.shared.objectWillChange.sink { [weak self] _ in self?.queueRefresh() }.store(in: &observers)
         ChatActivity.shared.objectWillChange.sink { [weak self] _ in self?.queueRefresh() }.store(in: &observers)
         let t = Timer(timeInterval: 60, repeats: true) { _ in Task { @MainActor in StatusMenuController.shared.refresh() } }
@@ -261,12 +268,13 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
     private func updateButton() {
         guard let button = statusItem?.button else { return }
         // the state is checked often, the icon is drawn only when it looks different
-        let look = "\(state.frontName ?? "")|\(state.frontColor?.description ?? "")|\(state.events.first.map { "\($0.tone)|\($0.symbol)|\($0.signature)" } ?? "")"
+        let name = Date() < nameLeftOutUntil ? nil : state.frontName
+        let look = "\(name ?? "")|\(state.frontColor?.description ?? "")|\(state.events.first.map { "\($0.tone)|\($0.symbol)|\($0.signature)" } ?? "")"
         guard look != shownButton else { return }
         shownButton = look
         button.image = Icons.menuBar(color: state.frontColor)
         let title = NSMutableAttributedString()
-        if let name = state.frontName {
+        if let name {
             title.append(NSAttributedString(string: name, attributes: [.font: NSFont.menuBarFont(ofSize: 0)]))
         }
         if let event = state.events.first {
@@ -280,6 +288,29 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         let label = ["Claude++", state.frontName, state.events.first?.title].compactMap { $0 }.joined(separator: ", ")
         button.setAccessibilityLabel(label)
         button.toolTip = state.events.first?.title
+        if name != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { MainActor.assumeIsolated { self.leaveOutNameIfHidden() } } }
+    }
+
+    /// With a full menu bar macOS hides the items that don't fit (macOS 27 behind «), and the wider one with a name first. The
+    /// icon and its badge matter more than the name, so then the name is left out for a while.
+    private func leaveOutNameIfHidden() {
+        guard state.frontName != nil, Date() >= nameLeftOutUntil, Date() >= nextFitCheck, isHidden else { return }
+        nameLeftOutUntil = Date().addingTimeInterval(3600)
+        log.notice("The menu bar item doesn't fit; leaving out the name of the profile")
+        updateButton()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { MainActor.assumeIsolated {
+            // still hidden without the name: something else covers the whole menu bar (a full-screen app, the lock screen)
+            guard self.isHidden else { return }
+            log.notice("The menu bar item is hidden without the name too")
+            self.nameLeftOutUntil = .distantPast
+            self.nextFitCheck = Date().addingTimeInterval(60)
+            self.updateButton()
+        } }
+    }
+
+    private var isHidden: Bool {
+        guard let window = statusItem?.button?.window else { return false }
+        return !window.occlusionState.contains(.visible)
     }
 
     // MARK: - Menu

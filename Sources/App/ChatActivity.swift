@@ -108,22 +108,25 @@ final class ChatActivity: ObservableObject {
     /// The parser and the follower live only on `queue`.
     private final class Reader: @unchecked Sendable {
         var parser = ChatActivityParser()
-        var follower = LogFollower(url: NotificationClicks.logFile, fromEnd: false)
+        var follower: LogFollower
+        /// - Parameter since: when the oldest running Claude started; files nobody wrote to since then are of no interest.
+        init(since: Date) { follower = LogFollower(urls: NotificationClicks.logFiles, fromEnd: false, since: since) }
         /// Reads everything new; nil = nothing changed.
         func read() -> ChatActivityParser? {
             var changed = false
             while true {
-                let lines = follower.newLines()
-                if lines.isEmpty { break }
-                for l in lines where parser.feed(l) { changed = true }
+                let chunks = follower.newLines()
+                if chunks.isEmpty { break }
+                for l in chunks.lazy.flatMap(\.lines) where parser.feed(l) { changed = true }
             }
             return changed ? parser : nil
         }
     }
-    private let reader = Reader()
+    private var reader: Reader?
 
     func start() {
         guard timer == nil else { return }
+        reader = Reader(since: ProfileStore.shared.instances.compactMap(\.app.launchDate).min() ?? Date())
         let t = Timer(timeInterval: 2, repeats: true) { _ in Task { @MainActor in ChatActivity.shared.poll() } }
         t.tolerance = 0.5
         RunLoop.main.add(t, forMode: .common)           // also while the menu is open
@@ -133,7 +136,7 @@ final class ChatActivity: ObservableObject {
 
     private func poll() {
         queue.async { [reader] in
-            let new = reader.read()
+            let new = reader?.read()
             Task { @MainActor in
                 if let new { ChatActivity.shared.latest = new }
                 ChatActivity.shared.update()
