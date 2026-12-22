@@ -1,7 +1,9 @@
-<picture>
-  <source media="(max-width: 600px)" srcset="docs/header-phone.png">
-  <img src="docs/header.png" width="100%" alt="Claude++: several Claude accounts side by side on your Mac">
-</picture>
+<p align="center">
+  <picture>
+    <source media="(max-width: 600px)" srcset="docs/header-phone.png">
+    <img src="docs/header.png" width="100%" alt="Claude++: several Claude accounts side by side on your Mac">
+  </picture>
+</p>
 
 **Claude++ is a free, open-source macOS menu bar app that keeps several [Claude Desktop](https://claude.ai/download) accounts signed in at the
 same time**, for example work and personal. Each account runs in the original, unmodified Claude.app with its own data, and you switch between
