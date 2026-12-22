@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.2 (2026-12-22)
+
+- **An old limit no longer looks current.** The ring around the profile icon turns gray when the value is over an hour old (it was five hours). The
+  README explains when Claude saves its limits and how to keep them fresh.
+
 ## 1.5.1 (2026-12-22)
 
 - **Notification clicks are no longer missed after Claude renames its log.** All profiles write to one log. When it reaches 10 MB, one of them

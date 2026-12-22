@@ -101,7 +101,7 @@ extension MenuState {
             events.append(finished(done))
         }
         for row in rows {
-            guard let l = row.limits, !l.isStale(), lowest(l) <= 10, !StatusMenuController.hiddenLimits.contains(row.id) else { continue }
+            guard let l = row.limits, Date().timeIntervalSince(l.at) < UsageLimits.warnFor, lowest(l) <= 10, !StatusMenuController.hiddenLimits.contains(row.id) else { continue }
             events.append(lowLimit(profile: row.name, id: row.id, limits: l, open: row.open))
         }
         return events

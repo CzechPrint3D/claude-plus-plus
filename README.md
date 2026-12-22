@@ -128,7 +128,7 @@ icon gets a small badge in the same color:
 
 | Item | What it does |
 |---|---|
-| profiles | bring the profile's window to front, or start it; ⌘1–⌘9. Under the name: its state and what is left of the weekly limit. The ring around the icon shows the same: full means the whole limit is left; green above 40% left, orange from 40% down, red at 15% and less, gray when the value is over 5 hours old, dotted when Claude has not saved any value yet |
+| profiles | bring the profile's window to front, or start it; ⌘1–⌘9. Under the name: its state and what is left of the weekly limit. The ring around the icon shows the same: full means the whole limit is left; green above 40% left, orange from 40% down, red at 15% and less, gray when the value is over an hour old, dotted when Claude has not saved any value yet |
 | Sign In to a Profile › | tips, and optionally quit the other instances for Google sign-in |
 | Manage Profiles… | add, rename, color, remove profiles (⌘,). Removing a profile keeps its data, or moves it to the Trash after a second confirmation |
 | Settings › Open at Login | start Claude++ when you log in |
@@ -194,8 +194,9 @@ outside.
   For Google, use **Sign In to a Profile** in the menu: it can quit the other profiles for the moment and start them again afterwards.
 - **Notifications.** For Code and Cowork sessions Claude++ opens the session in the right profile, and when you next switch to the profile that
   got the click, it opens again the session that profile showed before. Clicks on other notifications are not forwarded.
-- **Limits** are the last value Claude saved in the profile, which can be minutes or hours old. After 5 hours the ring turns gray and shows the age.
-  Claude does not save when a limit resets, so Claude++ can't show it.
+- **Limits** are the last value Claude saved in the profile. After an hour the ring turns gray and the menu shows the age. Claude always saves them
+  when it starts. It keeps saving them, about every 15 minutes, only if you right-clicked Claude's own menu bar icon in that profile within the last
+  24 hours. Claude does not save when a limit resets, so Claude++ can't show it.
 - **Waiting chats** are recognized for Claude Code sessions, not for ordinary chats.
 - **The Dock and ⌘Tab** show the Claude icon for every profile. A different icon would need a modified Claude.app, which would break its
   signature, its keychain access and updates.

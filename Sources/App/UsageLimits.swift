@@ -33,7 +33,9 @@ struct UsageLimits: Equatable {
     let at: Date
 
     /// Older than this, the value is shown in gray with its age.
-    static let freshFor: TimeInterval = 5 * 3600
+    static let freshFor: TimeInterval = 3600
+    /// So long a low value is still worth a warning: what is left can only go down until the limit resets.
+    static let warnFor: TimeInterval = 5 * 3600
     static let lowLimit = 15
 
     func isStale(now: Date = Date()) -> Bool { now.timeIntervalSince(at) > Self.freshFor }
