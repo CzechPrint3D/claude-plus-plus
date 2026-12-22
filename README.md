@@ -1,4 +1,7 @@
-# <img src="docs/icon.png" width="44" alt=""> Claude++
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/header-phone.png">
+  <img src="docs/header.png" width="100%" alt="Claude++: several Claude accounts side by side on your Mac">
+</picture>
 
 **Claude++ is a free, open-source macOS menu bar app that keeps several [Claude Desktop](https://claude.ai/download) accounts signed in at the
 same time**, for example work and personal. Each account runs in the original, unmodified Claude.app with its own data, and you switch between
@@ -6,6 +9,8 @@ them from the menu bar.
 
 > **Unofficial.** Not made, endorsed or supported by Anthropic. "Claude" is a trademark of Anthropic PBC. Claude++ contains no Claude code
 > and does not modify the app.
+
+[Install](#install) · [Menu](#menu) · [Command line](#command-line) · [FAQ](#faq) · [Security](#security-and-privacy) · [Help](#troubleshooting) · [Agent guide](docs/agent-guide.md)
 
 ![The Claude++ menu: a card for a Claude update, for a new Claude++, and for a chat waiting for an answer](docs/menu.png)
 
@@ -283,4 +288,4 @@ the rules that keep people's data safe are in [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## License
 
-Made by [Czech Print 3D](https://www.czechprint3d.cz). [MIT](LICENSE). Changes: [CHANGELOG.md](CHANGELOG.md).
+Made by [Czech Print 3D](https://www.czechprint3d.cz/?lang=en). [MIT](LICENSE). Changes: [CHANGELOG.md](CHANGELOG.md).
