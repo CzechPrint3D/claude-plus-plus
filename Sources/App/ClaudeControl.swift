@@ -123,13 +123,61 @@ enum ClaudeControl {
         return normalize(found)
     }
 
+    // MARK: - Is the process still there?
+
+    /// Start time of a process in microseconds; `nil` when it doesn't exist (any more) or can't be read.
+    static func startTime(of pid: pid_t) -> UInt64? {
+        guard case .running(let start) = life(of: pid) else { return nil }
+        return start
+    }
+
+    private enum Life { case running(UInt64), gone, unknown }
+
+    private static func life(of pid: pid_t) -> Life {
+        guard pid > 1 else { return .unknown }
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        errno = 0
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return errno == ESRCH ? .gone : .unknown }
+        return info.pbi_status == UInt32(SZOMB) ? .gone : .running(info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
+    }
+
+    /// Has the process ended? Asks about the process itself: macOS 27 reports an app as running (`isTerminated` is false and
+    /// no termination notification comes) as long as anything started from it still runs, e.g. a server started in a Claude
+    /// chat. With `startedAt`, a new process that got the same number counts as ended. When in doubt, false.
+    static func hasExited(_ pid: pid_t, startedAt: UInt64? = nil) -> Bool {
+        switch life(of: pid) {
+        case .gone: return true
+        case .unknown: return false
+        case .running(let start): return startedAt != nil && start != startedAt
+        }
+    }
+
     // MARK: - Running instances
 
     struct Instance {
         let app: NSRunningApplication
         let dataPath: String
         let codeConfigDir: String?
-        var pid: pid_t { app.processIdentifier }
+        let pid: pid_t
+        let startedAt: UInt64?
+
+        init(app: NSRunningApplication, dataPath: String, codeConfigDir: String?) {
+            self.app = app
+            self.dataPath = dataPath
+            self.codeConfigDir = codeConfigDir
+            pid = app.processIdentifier
+            startedAt = ClaudeControl.startTime(of: pid)
+        }
+
+        var hasExited: Bool { ClaudeControl.hasExited(pid, startedAt: startedAt) }
+
+        /// Ends the process at once, whatever it is doing. `forceTerminate()` isn't enough: on macOS 27 it only sends SIGTERM,
+        /// which a stuck app can ignore. Only for this very process (same number and start time), never after it ended.
+        func kill() {
+            guard pid > 1, let startedAt, ClaudeControl.startTime(of: pid) == startedAt else { return }
+            Darwin.kill(pid, SIGKILL)
+        }
     }
 
     struct Scan {
@@ -146,7 +194,8 @@ enum ClaudeControl {
 
     static func scan() -> Scan {
         var result = Scan()
-        for app in NSWorkspace.shared.runningApplications where !app.isTerminated && isClaude(app) {
+        for app in NSWorkspace.shared.runningApplications
+        where !app.isTerminated && isClaude(app) && !hasExited(app.processIdentifier) {
             if let snap = snapshot(of: app.processIdentifier), let path = userDataPath(from: snap.arguments) {
                 result.instances.append(Instance(app: app,
                                                  dataPath: path,
@@ -176,7 +225,7 @@ enum ClaudeControl {
     /// Sends a claude:// link to this one process only (an Apple event to its pid, not through macOS's link handling,
     /// which would pick any of the running instances) and brings it to front.
     static func open(link: String, in app: NSRunningApplication) {
-        guard link.hasPrefix("claude://"), isClaude(app), !app.isTerminated else { return }
+        guard link.hasPrefix("claude://"), isClaude(app), !app.isTerminated, !hasExited(app.processIdentifier) else { return }
         let pid = app.processIdentifier
         DispatchQueue.global(qos: .userInitiated).async {
             let event = NSAppleEventDescriptor(eventClass: AEEventClass(kInternetEventClass), eventID: AEEventID(kAEGetURL),

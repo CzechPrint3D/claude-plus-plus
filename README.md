@@ -277,7 +277,7 @@ Found a security problem? See [SECURITY.md](SECURITY.md).
 | "A running Claude instance can't be identified, so to be safe, profile … won't be opened" | A Claude process is just starting or quitting. Try again in a few seconds. |
 | The chat is "not available" after clicking a notification | The click reached another profile, see *Notifications* in [Good to know](#good-to-know). |
 | A profile does not start after an update | Open it from the menu. Please report it in the [issues](https://github.com/CzechPrint3D/claude-plus-plus/issues). |
-| A profile does not quit during an update of Claude | Claude accepted the quit but keeps running (often waiting for its Cowork virtual machine). Answer it if it asks something, otherwise click **Force Quit** next to the profile. |
+| A profile does not quit during an update of Claude | Claude is probably asking in its window whether to interrupt running work: answer it there. If it is stuck, click **Force Quit** next to the profile. Up to Claude++ 1.5.2 this also happened when something started from a Claude chat kept running after Claude quit: update Claude++. |
 | Clicking an update of Claude++ or **Show Progress** does nothing | Versions 1.4.1 and older on macOS 27.3. Run the one command from [Install](#install). |
 | Claude++ 1.2.0 or older | It can't update itself. Run the one command from [Install](#install); it keeps everything. |
 

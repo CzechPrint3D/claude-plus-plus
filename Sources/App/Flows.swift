@@ -83,11 +83,11 @@ enum LoginFlow {
         for inst in others { inst.app.terminate() }
 
         let deadline = Date().addingTimeInterval(30)
-        while others.contains(where: { !$0.app.isTerminated }), Date() < deadline {
+        while others.contains(where: { !$0.hasExited }), Date() < deadline {
             try? await Task.sleep(nanoseconds: 300_000_000)
         }
-        let quit = others.filter { $0.app.isTerminated }
-        let stuck = others.filter { !$0.app.isTerminated }
+        let quit = others.filter { $0.hasExited }
+        let stuck = others.filter { !$0.hasExited }
         // remember (on disk too) only those that really quit; another sign-in is added to them
         store.addPendingLogin(profile: p, relaunch: quit.map {
             PendingLogin.Relaunch(dataPath: $0.dataPath, codeConfigDir: $0.codeConfigDir,

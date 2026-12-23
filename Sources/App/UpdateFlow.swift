@@ -267,28 +267,34 @@ enum UpdateFlow {
         // 1) normal quit of all instances (like ⌘Q). When something is still running in an instance (a Code session,
         //    a terminal), Claude refuses to quit and asks in a window whether to interrupt the work. Claude++ therefore
         //    brings that window forward so the question is visible. Sometimes, though, Claude accepts the quit and never
-        //    finishes it (16 Dec 2026: it was waiting for the Cowork virtual machine); the window marks such a profile and offers to force quit it.
+        //    finishes it; the window marks such a profile and offers to force quit it.
+        //    Whether an instance quit is read from its process, not from macOS's list of apps (see ClaudeControl.hasExited).
         progress.set(.quitting, UpdateTexts.quitting())
         for inst in instances { progress.setState(itemID(inst), .quitting) }
         for inst in instances { inst.app.terminate() }
         let start = Date()
         var surfaced: pid_t?
-        var forced: Set<pid_t> = []
-        while instances.contains(where: { !$0.app.isTerminated }) {
+        var forced: [pid_t: Date] = [:]
+        while instances.contains(where: { !$0.hasExited }) {
             let waited = Date().timeIntervalSince(start)
             for inst in instances {
                 let id = itemID(inst)
-                if inst.app.isTerminated {
+                if inst.hasExited {
                     progress.setState(id, .quit)
-                } else if progress.forceRequested.contains(id), !forced.contains(inst.pid) {
-                    forced.insert(inst.pid)
-                    log.notice("Update flow: force quitting instance \(inst.pid) on user request")
-                    inst.app.forceTerminate()
+                } else if progress.forceRequested.contains(id) {
+                    if let since = forced[inst.pid] {
+                        if Date().timeIntervalSince(since) > 2 { inst.kill() }
+                    } else {
+                        forced[inst.pid] = Date()
+                        log.notice("Update flow: force quitting instance \(inst.pid) on user request")
+                        progress.setState(id, .quitting)
+                        inst.app.forceTerminate()         // only asks firmly on macOS 27; two seconds later the process is ended
+                    }
                 } else if waited > 30 {
                     progress.setState(id, .stuck)
                 }
             }
-            let stuck = instances.filter { !$0.app.isTerminated }
+            let stuck = instances.filter { !$0.hasExited }
             if waited > 4, let first = stuck.first, surfaced != first.pid {
                 surfaced = first.pid
                 log.notice("Update flow: instance \(first.pid) still running, bringing its window forward")
@@ -301,7 +307,7 @@ enum UpdateFlow {
             if progress.cancelRequested {
                 log.notice("Update flow: cancelled while waiting for quit")
                 progress.set(.cancelled, String(localized: "Restarting the profiles that already quit. Try the update later."))
-                for inst in instances where !inst.app.isTerminated { progress.setState(itemID(inst), .running) }
+                for inst in instances where !inst.hasExited { progress.setState(itemID(inst), .running) }
                 await relaunch(running: running, others: others, front: front, progress: progress)
                 progress.set(.cancelled, UpdateTexts.canceled())
                 return

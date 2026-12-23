@@ -319,10 +319,12 @@ enum CLI {
             let running = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? SelfUpdate.bundleID)
                 .filter { $0.processIdentifier != me && $0.bundleURL?.standardizedFileURL == target }
             if !running.isEmpty { print("Quitting the running Claude++ (Claude keeps running)...") }
+            let processes = running.map { (pid: $0.processIdentifier, startedAt: ClaudeControl.startTime(of: $0.processIdentifier)) }
+            func quit() -> Bool { processes.allSatisfy { ClaudeControl.hasExited($0.pid, startedAt: $0.startedAt) } }
             running.forEach { $0.terminate() }
             let until = Date().addingTimeInterval(10)
-            while running.contains(where: { !$0.isTerminated }), Date() < until { RunLoop.main.run(until: Date().addingTimeInterval(0.2)) }
-            guard running.allSatisfy(\.isTerminated) else {
+            while !quit(), Date() < until { RunLoop.main.run(until: Date().addingTimeInterval(0.2)) }
+            guard quit() else {
                 try? FileManager.default.removeItem(at: staged)
                 FileHandle.standardError.write(Data("Error: Claude++ did not quit. Quit it from its menu and try again.\n".utf8))
                 return 1

@@ -163,7 +163,36 @@ final class ProfileStore: ObservableObject {
     /// App launch, quit, and activation. When the Claude that was in front restarts on its own
     /// (e.g. “Relaunch to update”), brings it back to front after launch – otherwise another profile would stay in front.
     private func handleWorkspace(_ name: Notification.Name, _ app: NSRunningApplication?) {
-        let pid = app?.processIdentifier
+        handleWorkspace(name, pid: app?.processIdentifier)
+    }
+
+    private var exitWatchers: [pid_t: DispatchSourceProcess] = [:]
+
+    /// Watches the Claude processes themselves: macOS 27 announces a quit only after everything started from Claude has ended
+    /// too. The same quit can then be announced twice; the second time the instance is no longer known.
+    private func watchExits() {
+        let pids = Set(instances.map(\.pid))
+        for (pid, source) in exitWatchers where !pids.contains(pid) {
+            source.cancel()
+            exitWatchers[pid] = nil
+        }
+        for pid in pids where pid > 1 && exitWatchers[pid] == nil {
+            let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+            source.setEventHandler {
+                MainActor.assumeIsolated {
+                    let store = ProfileStore.shared
+                    guard store.instances.contains(where: { $0.pid == pid }) else { return }
+                    store.handleWorkspace(NSWorkspace.didTerminateApplicationNotification, pid: pid)
+                    // the process can still be finishing its exit when it's announced
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { store.refresh() } }
+                }
+            }
+            source.resume()
+            exitWatchers[pid] = source
+        }
+    }
+
+    private func handleWorkspace(_ name: Notification.Name, pid: pid_t?) {
         if name == NSWorkspace.didTerminateApplicationNotification, let pid, !isUpdating,
            let inst = instances.first(where: { $0.pid == pid }), pendingUpdate != nil || !ClaudeUpdate.shipItPIDs().isEmpty,
            ClaudeUpdate.quitForUpdate(at: Date()),
@@ -182,9 +211,8 @@ final class ProfileStore: ObservableObject {
            let inst = instances.first(where: { $0.pid == pid && ClaudeControl.folded($0.dataPath) == exit.key }) {
             frontExit = nil
             log.notice("Relaunched front instance (pid \(pid)), bringing it to front")
-            let started = inst.app
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                if !started.isTerminated { ClaudeControl.bringToFront(started) }
+                if !inst.hasExited { ClaudeControl.bringToFront(inst.app) }
             }
         }
     }
@@ -363,6 +391,7 @@ final class ProfileStore: ObservableObject {
         let scan = ClaudeControl.scan()
         instances = scan.instances
         unreadableCount = scan.unreadable.count
+        watchExits()
         for key in launchingSince.keys where instances.contains(where: { ClaudeControl.folded($0.dataPath) == key }) {
             launchingSince[key] = nil
         }

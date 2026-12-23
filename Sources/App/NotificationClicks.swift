@@ -348,14 +348,14 @@ final class NotificationClickRouter {
     }
 
     private func activated(_ app: NSRunningApplication?) {
-        pendingRestore = pendingRestore.filter { NSRunningApplication(processIdentifier: $0.key)?.isTerminated == false }
+        pendingRestore = pendingRestore.filter { !ClaudeControl.hasExited($0.key) }
         guard let app, pendingRestore[app.processIdentifier] != nil else { return }
         // a new notification click brings the profile to front too, and macOS reports it a moment later
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { MainActor.assumeIsolated { self.restore(app) } }
     }
 
     private func restore(_ app: NSRunningApplication) {
-        guard let pending = pendingRestore[app.processIdentifier], !app.isTerminated,
+        guard let pending = pendingRestore[app.processIdentifier], !ClaudeControl.hasExited(app.processIdentifier),
               NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else { return }
         pendingRestore[app.processIdentifier] = nil
         // a click newer than the misrouted one decides what the profile shows
@@ -508,7 +508,7 @@ final class NotificationFrontGuard {
         // a session link Claude++ just sent (a click that reached a profile without the session) decides the front itself
         if let sent = NotificationClickRouter.shared.lastSent, sent.pid == front.processIdentifier,
            Date().timeIntervalSince(sent.at) < 3 { return }
-        guard let right = NSRunningApplication(processIdentifier: c.pid), !right.isTerminated else { return }
+        guard let right = NSRunningApplication(processIdentifier: c.pid), !ClaudeControl.hasExited(c.pid) else { return }
         click?.handled = true
         let store = ProfileStore.shared
         store.refresh()

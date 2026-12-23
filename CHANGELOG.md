@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.3 (2026-12-23)
+
+- **The Claude update no longer waits for a profile that already quit.** When something started from a Claude chat (such as a server) keeps running
+  after Claude quits, macOS 27 still reports Claude as running. Claude++ believed it, showed "not quitting", and Force Quit had nothing to end.
+  It now looks at the Claude process itself, also when it quits the other profiles for a sign-in. What you started from the chat keeps running.
+- **Force Quit really ends a stuck Claude.** macOS 27 only asks the app to quit, which a stuck app can ignore; Claude++ now ends it two
+  seconds later.
+
 ## 1.5.2 (2026-12-22)
 
 - **An old limit no longer looks current.** The ring around the profile icon turns gray when the value is over an hour old (it was five hours). The
